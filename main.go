@@ -2,10 +2,20 @@ package main
 
 import (
 	"fmt"
-	"github.com/joho/godotenv"
+	"io"
 	"log"
+	"net/http"
 	"os"
+	"strings"
+
+	"github.com/joho/godotenv"
+	"github.com/openziti/zrok/v2/environment"
+	"github.com/openziti/zrok/v2/sdk/golang/sdk"
 )
+
+func helloZrok(w http.ResponseWriter, r *http.Request) {
+	io.WriteString(w, "Hello zrok!\n")
+}
 
 func main() {
 	err := godotenv.Load()
@@ -14,11 +24,49 @@ func main() {
 	}
 
 	var telegramBotSecret = os.Getenv("TELEGRAM_BOT_SECRET")
-	bot, err := NewTelegramBot(telegramBotSecret, true)
+	_, err = NewTelegramBot(telegramBotSecret, true)
 	if err != nil {
 		log.Panic(err)
 	}
 
 	fmt.Println("Hello, World!")
-	bot.run()
+	// bot.run()
+
+	root, err := environment.LoadRoot()
+	if err != nil {
+		panic(err)
+	}
+
+	shr, err := sdk.CreateShare(root, &sdk.ShareRequest{
+		BackendMode:    sdk.TcpTunnelBackendMode,
+		ShareMode:      sdk.PrivateShareMode,
+		NameSelections: []sdk.NameSelection{{NamespaceToken: "private"}},
+		Target:         "http-server",
+	})
+
+	if err != nil {
+		panic(err)
+	}
+	defer func() {
+		if err := sdk.DeleteShare(root, shr); err != nil {
+			panic(err)
+		}
+	}()
+
+	conn, err := sdk.NewListener(shr.Token, root)
+	if err != nil {
+		panic(err)
+	}
+	defer conn.Close()
+
+	fmt.Println(
+		"Access server at the following endpoints: ",
+		strings.Join(shr.FrontendEndpoints, "\n"),
+	)
+
+	http.HandleFunc("/", helloZrok)
+
+	if err := http.Serve(conn, nil); err != nil {
+		panic(err)
+	}
 }
