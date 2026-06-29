@@ -2,6 +2,7 @@ package main
 
 import (
 	"log"
+	"strings"
 
 	tgbotapi "github.com/go-telegram-bot-api/telegram-bot-api/v5"
 )
@@ -12,22 +13,37 @@ type TelegramBot struct {
 	APIToken string
 	Debug    bool
 	bot      *tgbotapi.BotAPI
-	handlers map[string]CommandHandler
+	handlers map[commandName]CommandHandler
 }
 
-func (b *TelegramBot) handleStart(msg *tgbotapi.Message, args string) error {
-	return b.reply(msg.Chat.ID, msg.MessageID, "Welcome! Try /help")
+func (b *TelegramBot) handleStart(msg *tgbotapi.Message) error {
+	return b.reply(
+		msg.Chat.ID, msg.MessageID,
+		string("Welcome! Try /"+HelpCommandName),
+	)
 }
 
-func (b *TelegramBot) handleEcho(msg *tgbotapi.Message, args string) error {
+func (b *TelegramBot) handleEcho(msg *tgbotapi.Message) error {
+	args := msg.CommandArguments()
 	if args == "" {
-		return b.reply(msg.Chat.ID, msg.MessageID, "Usage: /echo <text>")
+		return b.reply(
+			msg.Chat.ID, msg.MessageID,
+			string("Usage: /"+EchoCommandName+" <text>"),
+		)
 	}
 	return b.reply(msg.Chat.ID, msg.MessageID, args)
 }
 
-func (b *TelegramBot) handleHelp(msg *tgbotapi.Message, args string) error {
-	return b.reply(msg.Chat.ID, msg.MessageID, "Supported: /start, /echo, /help")
+func (b *TelegramBot) handleHelp(msg *tgbotapi.Message) error {
+	supportedCommands := make([]string, 0, len(b.handlers))
+	for handlerName := range b.handlers {
+		supportedCommands = append(supportedCommands, string("/"+handlerName))
+	}
+	supportedCommandsStr := strings.Join(supportedCommands, ", ")
+	return b.reply(
+		msg.Chat.ID, msg.MessageID,
+		"Supported: "+supportedCommandsStr,
+	)
 }
 
 func (b *TelegramBot) reply(chatID int64, replyTo int, text string) error {
@@ -47,12 +63,12 @@ func NewTelegramBot(apiToken string, debug bool) (*TelegramBot, error) {
 		APIToken: apiToken,
 		Debug:    debug,
 		bot:      bot,
-		handlers: make(map[string]CommandHandler),
+		handlers: make(map[commandName]CommandHandler),
 	}
 	// Register supported commands
-	tb.handlers["start"] = tb.handleStart
-	tb.handlers["echo"] = tb.handleEcho
-	tb.handlers["help"] = tb.handleHelp
+	tb.handlers[StartCommandName] = tb.handleStart
+	tb.handlers[EchoCommandName] = tb.handleEcho
+	tb.handlers[HelpCommandName] = tb.handleHelp
 	return tb, nil
 }
 
@@ -67,8 +83,8 @@ func (b *TelegramBot) run() {
 	for update := range updates {
 		if update.Message != nil { // If we got a message
 			log.Printf("[%s] %s", update.Message.From.UserName, update.Message.Text)
-			cmd := update.Message.Command()           // e.g. "start"
-			args := update.Message.CommandArguments() // e.g. "foo bar"
+			// cmd := update.Message.Command()           // e.g. "start"
+			// args := update.Message.CommandArguments() // e.g. "foo bar"
 
 			msg := tgbotapi.NewMessage(update.Message.Chat.ID, update.Message.Text)
 			msg.ReplyToMessageID = update.Message.MessageID
