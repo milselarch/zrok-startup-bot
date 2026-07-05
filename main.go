@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"log"
 	"os"
@@ -11,6 +12,8 @@ import (
 	"github.com/openziti/zrok/v2/sdk/golang/sdk"
 	"gopkg.in/yaml.v2"
 )
+
+const ConfigPath string = "config.yml"
 
 func main() {
 	err := godotenv.Load()
@@ -23,15 +26,29 @@ func main() {
 		log.Panic(err)
 	}
 
-	configFile, err := os.ReadFile("config.yml")
+	configFile, err := os.ReadFile(ConfigPath)
 	if err != nil {
-		// TODO: create config / blank config if no exist?
-		log.Panic(err)
+		if errors.Is(err, os.ErrNotExist) {
+			// config file does not exist (not initialized)
+			log.Println(ConfigPath + " does not exist")
+			defaultConfig := GenerateNewConfig()
+			configFile, err = yaml.Marshal(defaultConfig)
+			log.Printf("created default at %s", ConfigPath)
+			err = os.WriteFile(ConfigPath, configFile, 0644)
+			if err != nil {
+				log.Panic(err)
+			}
+		} else {
+			// some other read error (permissions, I/O, etc.)
+			log.Panic(err)
+		}
 	}
 	var config EditableConfig
 	if err := yaml.Unmarshal(configFile, &config); err != nil {
 		log.Fatal(err)
 	}
+
+	sharesManager := ShareStateManager{}
 
 	fmt.Println("Hello, World!")
 	// bot.run()
