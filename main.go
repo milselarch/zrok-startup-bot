@@ -5,11 +5,10 @@ import (
 	"fmt"
 	"log"
 	"os"
-	"strings"
+	"time"
 
 	"github.com/joho/godotenv"
 	"github.com/openziti/zrok/v2/environment"
-	"github.com/openziti/zrok/v2/sdk/golang/sdk"
 	"gopkg.in/yaml.v2"
 )
 
@@ -18,7 +17,7 @@ const ConfigPath string = "config.yml"
 func main() {
 	err := godotenv.Load()
 	if err != nil {
-		log.Fatal("Error loading .env file")
+		log.Fatal("lastError loading .env file")
 	}
 	var telegramBotSecret = os.Getenv("TELEGRAM_BOT_SECRET")
 	bot, err := NewTelegramBot(telegramBotSecret, true)
@@ -48,54 +47,18 @@ func main() {
 		log.Fatal(err)
 	}
 
-	sharesManager := ShareStateManager{}
-
 	fmt.Println("Hello, World!")
-	// bot.run()
-
 	root, err := environment.LoadRoot()
 	if err != nil {
 		panic(err)
 	}
 
-	target := "localhost:22"
-	shr, err := sdk.CreateShare(root, &sdk.ShareRequest{
-		BackendMode:    sdk.TcpTunnelBackendMode,
-		ShareMode:      sdk.PrivateShareMode,
-		NameSelections: []sdk.NameSelection{{NamespaceToken: "private"}},
-		Target:         target,
-	})
-
-	if err != nil {
-		panic(err)
-	}
-	defer func() {
-		if err := sdk.DeleteShare(root, shr); err != nil {
-			panic(err)
-		}
-	}()
-
-	conn, err := sdk.NewListener(shr.Token, root)
-	if err != nil {
-		panic(err)
-	}
-	defer conn.Close()
-
-	fmt.Println(
-		"Access server at the following endpoints: ",
-		strings.Join(shr.FrontendEndpoints, "\n"),
-	)
-
+	sharesManager := CreateShareStateManager(root, config)
 	go bot.run()
 
 	// Accept zrok-side TCP sessions and proxy to local SSH.
 	for {
-		c, err := conn.Accept()
-		if err != nil {
-			log.Printf("listener accept failed: %v", err)
-			continue
-		}
-		go proxyConn(c, target)
+		time.Sleep(1 * time.Second)
 	}
 	/*
 		http.HandleFunc("/", helloZrok);

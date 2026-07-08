@@ -10,10 +10,11 @@ import (
 type CommandHandler func(msg *tgbotapi.Message) error
 
 type TelegramBot struct {
-	APIToken string
-	Debug    bool
-	bot      *tgbotapi.BotAPI
-	handlers map[commandName]CommandHandler
+	APIToken           string
+	Debug              bool
+	bot                *tgbotapi.BotAPI
+	handlers           map[commandName]CommandHandler
+	sendMessageChannel chan struct{}
 }
 
 func (b *TelegramBot) handleStart(msg *tgbotapi.Message) error {
@@ -60,10 +61,11 @@ func NewTelegramBot(apiToken string, debug bool) (*TelegramBot, error) {
 	}
 
 	tb := &TelegramBot{
-		APIToken: apiToken,
-		Debug:    debug,
-		bot:      bot,
-		handlers: make(map[commandName]CommandHandler),
+		APIToken:           apiToken,
+		Debug:              debug,
+		bot:                bot,
+		handlers:           make(map[commandName]CommandHandler),
+		sendMessageChannel: make(chan struct{}),
 	}
 	// Register supported commands
 	tb.handlers[StartCommandName] = tb.handleStart
