@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log"
 	"net"
+	"sync"
 	"time"
 
 	"github.com/openziti/sdk-golang/ziti/edge"
@@ -12,25 +13,6 @@ import (
 	"github.com/openziti/zrok/v2/rest_server_zrok/operations/share"
 	"github.com/openziti/zrok/v2/sdk/golang/sdk"
 )
-
-type ManagedShareRequestConfig struct {
-	sdk.ShareRequest
-	Enabled bool
-}
-
-type EditableConfig struct {
-	Version       string                      `json:"version"`
-	ShareRequests []ManagedShareRequestConfig `json:"share_requests"`
-	ChatWhitelist []string                    `json:"chat_whitelist"`
-}
-
-func GenerateNewConfig() EditableConfig {
-	return EditableConfig{
-		Version:       CurrentVersion,
-		ShareRequests: []ManagedShareRequestConfig{},
-		ChatWhitelist: []string{},
-	}
-}
 
 type ShareRoutineMessage struct {
 	runAttempt uint
@@ -41,14 +23,17 @@ type ShareRoutineMessage struct {
 type RunAttempt = uint
 
 type ShareRoutineState struct {
+	mu sync.Mutex
+	wg sync.WaitGroup
+
 	shareState shareState
 	lastError  error
 	// messages sent out by the share routine
 	messages chan ShareRoutineMessage
 	share    *share.Share
 	Config   ManagedShareRequestConfig
-	// signals to the share routine to shut it down
-	shutdownSignals chan RunAttempt
+	// closed to request the current run to stop
+	shutdownSignalQueue chan struct{}
 	// run attempt for currently running share, 0 if not running
 	currentRunAttempt RunAttempt
 	lastRunAttempt    RunAttempt
@@ -57,34 +42,62 @@ type ShareRoutineState struct {
 func InitShareState(config ManagedShareRequestConfig) ShareRoutineState {
 	return ShareRoutineState{
 		shareState: NotRunning,
-		messages:   make(chan ShareRoutineMessage),
+		messages:   make(chan ShareRoutineMessage, 32),
 		Config:     config,
 	}
 }
-func (state *ShareRoutineState) run(
-	root env_core.Root,
-) {
-	messageChannel := state.messages
+
+func (state *ShareRoutineState) Start(root env_core.Root) error {
+	state.mu.Lock()
+	defer state.mu.Unlock()
+
 	if state.currentRunAttempt > 0 {
-		messageChannel <- ShareRoutineMessage{
-			error: fmt.Errorf(
-				"cannot spawn new run while run %v is running",
-				state.currentRunAttempt,
-			),
-		}
-		return
+		return fmt.Errorf(
+			"cannot spawn new run while run %v is running",
+			state.currentRunAttempt,
+		)
 	}
 
 	currentRunAttempt := state.lastRunAttempt + 1
 	state.currentRunAttempt = currentRunAttempt
 	state.lastRunAttempt = currentRunAttempt
 	state.lastError = nil
+	state.shareState = Starting
+	state.shutdownSignalQueue = make(chan struct{})
+
+	state.wg.Add(1)
+	go state.run(root, currentRunAttempt, state.shutdownSignalQueue)
+	return nil
+}
+
+func (state *ShareRoutineState) Stop() {
+	state.mu.Lock()
+	shutdownSignal := state.shutdownSignalQueue
+	state.mu.Unlock()
+
+	if shutdownSignal != nil {
+		close(shutdownSignal)
+	}
+	state.wg.Wait()
+}
+
+func (state *ShareRoutineState) run(
+	root env_core.Root,
+	currentRunAttempt RunAttempt,
+	shutdownSignalQueue <-chan struct{},
+) {
+	defer state.wg.Done()
+
+	messageChannel := state.messages
 
 	shareConfig := state.Config.ShareRequest
 	proxyTarget := shareConfig.Target
 	shr, err := sdk.CreateShare(root, &shareConfig)
 
 	doCleanUp := func(err error) bool {
+		state.mu.Lock()
+		defer state.mu.Unlock()
+
 		if currentRunAttempt != state.currentRunAttempt {
 			return false
 		}
@@ -93,7 +106,13 @@ func (state *ShareRoutineState) run(
 			error:      err,
 		}
 		state.lastError = err
+		if err != nil {
+			state.shareState = Error
+		} else {
+			state.shareState = NotRunning
+		}
 		state.currentRunAttempt = 0
+		state.shutdownSignalQueue = nil
 		return true
 	}
 
@@ -112,6 +131,22 @@ func (state *ShareRoutineState) run(
 		return
 	}
 
+	state.mu.Lock()
+	if currentRunAttempt == state.currentRunAttempt {
+		state.shareState = Running
+	}
+	state.mu.Unlock()
+
+	listenerDone := make(chan struct{})
+	defer close(listenerDone)
+	go func() {
+		select {
+		case <-shutdownSignalQueue:
+			_ = conn.Close()
+		case <-listenerDone:
+		}
+	}()
+
 	defer func(conn edge.Listener) {
 		err := conn.Close()
 		if err != nil {
@@ -127,30 +162,28 @@ func (state *ShareRoutineState) run(
 	}
 
 	for {
-		if state.currentRunAttempt != currentRunAttempt {
-			// a new routine has started
-			doCleanUp(errors.New(fmt.Sprintf(
-				"new routine started, stopping %v", currentRunAttempt,
-			)))
-			return
-		}
 		select {
-		case shutdownRunAttempt := <-state.shutdownSignals:
-			if shutdownRunAttempt == currentRunAttempt {
-				doCleanUp(errors.New(fmt.Sprintf(
-					"shutdown requested for attempt %v", currentRunAttempt,
-				)))
-				return
-			}
+		case <-shutdownSignalQueue:
+			// read from shutdown signals queue if there is data
+			doCleanUp(fmt.Errorf(
+				"shutdown requested for attempt %v", currentRunAttempt,
+			))
+			return
 		default:
-			// no shutdown signal sent
 		}
 
 		c, err := conn.Accept()
 		if err != nil {
 			// Listener closed
 			if errors.Is(err, net.ErrClosed) {
-				log.Printf("listener closed for %s", state.Config.UniqueName)
+				select {
+				case <-shutdownSignalQueue:
+					// cleanup if we're being told to shut down anyway
+					// after receiving connection data
+					doCleanUp(nil)
+				default:
+					log.Printf("listener closed for %s", state.Config.UniqueName)
+				}
 				return
 			}
 			// network error: back off briefly and continue
@@ -205,7 +238,9 @@ func CreateShareStateManager(
 		uniqueName := shareRequest.UniqueName
 		shareState := InitShareState(shareRequest)
 		stateManager.Shares[uniqueName] = &shareState
-		go shareState.run(root)
+		if err := shareState.Start(root); err != nil {
+			log.Printf("unable to start share %s: %v", uniqueName, err)
+		}
 	}
 
 	return &stateManager

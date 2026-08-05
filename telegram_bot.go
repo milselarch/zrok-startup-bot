@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"log"
 	"strings"
 
@@ -15,6 +16,13 @@ type TelegramBot struct {
 	bot                *tgbotapi.BotAPI
 	handlers           map[commandName]CommandHandler
 	sendMessageChannel chan struct{}
+}
+
+func (b *TelegramBot) reply(chatID int64, replyTo int, text string) error {
+	out := tgbotapi.NewMessage(chatID, text)
+	out.ReplyToMessageID = replyTo
+	_, err := b.bot.Send(out)
+	return err
 }
 
 func (b *TelegramBot) handleStart(msg *tgbotapi.Message) error {
@@ -47,11 +55,14 @@ func (b *TelegramBot) handleHelp(msg *tgbotapi.Message) error {
 	)
 }
 
-func (b *TelegramBot) reply(chatID int64, replyTo int, text string) error {
-	out := tgbotapi.NewMessage(chatID, text)
-	out.ReplyToMessageID = replyTo
-	_, err := b.bot.Send(out)
-	return err
+func (b *TelegramBot) addNewShare(msg *tgbotapi.Message) error {
+	args := msg.CommandArguments()
+	parsedOptions, err := parseOptions(args)
+	if err != nil {
+		return b.reply(msg.Chat.ID, msg.MessageID, err.Error())
+	}
+	fmt.Println(parsedOptions)
+	return nil
 }
 
 func NewTelegramBot(apiToken string, debug bool) (*TelegramBot, error) {
@@ -71,6 +82,7 @@ func NewTelegramBot(apiToken string, debug bool) (*TelegramBot, error) {
 	tb.handlers[StartCommandName] = tb.handleStart
 	tb.handlers[EchoCommandName] = tb.handleEcho
 	tb.handlers[HelpCommandName] = tb.handleHelp
+	tb.handlers[AddCommandName] = tb.addNewShare
 	return tb, nil
 }
 
@@ -83,11 +95,29 @@ func (b *TelegramBot) run() {
 	updates := b.bot.GetUpdatesChan(u)
 
 	for update := range updates {
-		if update.Message != nil { // If we got a message
-			log.Printf("[%s] %s", update.Message.From.UserName, update.Message.Text)
-			// cmd := update.Message.Command()           // e.g. "start"
-			// args := update.Message.CommandArguments() // e.g. "foo bar"
+		if update.Message == nil {
+			continue
+		}
 
+		log.Printf("[%s] %s", update.Message.From.UserName, update.Message.Text)
+		cmd := update.Message.Command() // e.g. "start"
+		// args := update.Message.CommandArguments() // e.g. "foo bar"
+		commandHandler := b.handlers[commandName(cmd)]
+
+		if commandHandler == nil {
+			errReplyMessage := tgbotapi.NewMessage(
+				update.Message.Chat.ID,
+				string("Unknown command. Try /"+HelpCommandName),
+			)
+			errReplyMessage.ReplyToMessageID = update.Message.MessageID
+			_, sendErr := b.bot.Send(errReplyMessage)
+			if sendErr != nil {
+				// TODO: use a logger instead of log.Println
+				log.Println(sendErr)
+			}
+			continue
+		}
+		/*
 			msg := tgbotapi.NewMessage(update.Message.Chat.ID, update.Message.Text)
 			msg.ReplyToMessageID = update.Message.MessageID
 			_, sendErr := b.bot.Send(msg)
@@ -95,6 +125,11 @@ func (b *TelegramBot) run() {
 				// TODO: use a logger instead of log.Println
 				log.Println(sendErr)
 			}
+		*/
+		err := commandHandler(update.Message)
+		if err != nil {
+			log.Println(err)
+			return
 		}
 	}
 }
