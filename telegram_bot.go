@@ -13,6 +13,7 @@ type CommandHandler func(msg *tgbotapi.Message) error
 type TelegramBot struct {
 	APIToken           string
 	Debug              bool
+	SharesManager      *ShareStateManager
 	bot                *tgbotapi.BotAPI
 	handlers           map[commandName]CommandHandler
 	sendMessageChannel chan struct{}
@@ -65,7 +66,16 @@ func (b *TelegramBot) addNewShare(msg *tgbotapi.Message) error {
 	return nil
 }
 
-func NewTelegramBot(apiToken string, debug bool) (*TelegramBot, error) {
+type InitTelegramBotParams struct {
+	APIToken      string
+	SharesManager *ShareStateManager
+	Debug         bool
+}
+
+func NewTelegramBot(initParams InitTelegramBotParams) (*TelegramBot, error) {
+	apiToken := initParams.APIToken
+	debug := initParams.Debug
+
 	bot, err := tgbotapi.NewBotAPI(apiToken)
 	if err != nil {
 		return nil, err
@@ -75,6 +85,7 @@ func NewTelegramBot(apiToken string, debug bool) (*TelegramBot, error) {
 		APIToken:           apiToken,
 		Debug:              debug,
 		bot:                bot,
+		SharesManager:      initParams.SharesManager,
 		handlers:           make(map[commandName]CommandHandler),
 		sendMessageChannel: make(chan struct{}),
 	}

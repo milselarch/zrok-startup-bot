@@ -33,9 +33,10 @@ func parseOptions(raw string) (*ParsedOptions, error) {
 
 	fs := flag.NewFlagSet("share-options", flag.ContinueOnError)
 	backendMode := fs.String(
-		"backend-mode", string(sdk.TcpTunnelBackendMode),
-		"backend mode",
+		"mode", string(sdk.TcpTunnelBackendMode),
+		"mode",
 	)
+
 	name := fs.String("name", "", "share name")
 	enabled := fs.Bool("enabled", true, "whether share should run")
 	target := fs.String("target", "", "share target")
@@ -45,9 +46,18 @@ func parseOptions(raw string) (*ParsedOptions, error) {
 		return nil, err
 	}
 
+	nameValue := *name
+	shareTarget := *target
 	backendModeValue := sdk.BackendMode(*backendMode)
+
+	if nameValue == "" {
+		return nil, errors.New("share name is required (use -name)")
+	}
+	if shareTarget == "" {
+		return nil, errors.New("share target is required (use -target)")
+	}
 	if backendModeValue == "" {
-		return nil, errors.New("backend mode is required")
+		return nil, errors.New("backend mode is required  (use -mode)")
 	}
 	if !contains(availableBackendModes, backendModeValue) {
 		return nil, fmt.Errorf("invalid backend mode: %s", *backendMode)
@@ -55,9 +65,9 @@ func parseOptions(raw string) (*ParsedOptions, error) {
 
 	shr := &ParsedOptions{
 		BackendMode: backendModeValue,
-		Name:        *name,
+		Name:        nameValue,
 		Enabled:     *enabled,
-		Target:      *target,
+		Target:      shareTarget,
 	}
 	return shr, nil
 }

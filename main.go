@@ -17,13 +17,6 @@ func main() {
 
 	// var telegramBotSecret = os.Getenv("TELEGRAM_BOT_SECRET")
 	config := ConfigInit()
-	var telegramBotSecret = config.TelegramBotSecret
-	bot, err := NewTelegramBot(telegramBotSecret, true)
-	if err != nil {
-		log.Printf("Failed to start Telegram bot")
-		log.Panic(err)
-	}
-
 	fmt.Println("Hello, World!")
 	root, err := environment.LoadRoot()
 	if err != nil {
@@ -31,8 +24,19 @@ func main() {
 		panic(err)
 	}
 
+	sharesManager := CreateShareStateManager(root, config)
+	botParams := InitTelegramBotParams{
+		APIToken:      config.TelegramBotSecret,
+		SharesManager: sharesManager,
+		Debug:         true,
+	}
+	bot, err := NewTelegramBot(botParams)
+	if err != nil {
+		log.Printf("Failed to start Telegram bot")
+		log.Panic(err)
+	}
+
 	// sharesManager := CreateShareStateManager(root, config)
-	CreateShareStateManager(root, config)
 	go bot.run()
 
 	// Accept zrok-side TCP sessions and proxy to local SSH.
