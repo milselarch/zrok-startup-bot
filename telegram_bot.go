@@ -1,7 +1,6 @@
 package main
 
 import (
-	"fmt"
 	"log"
 	"strings"
 
@@ -56,16 +55,6 @@ func (b *TelegramBot) handleHelp(msg *tgbotapi.Message) error {
 	)
 }
 
-func (b *TelegramBot) addNewShare(msg *tgbotapi.Message) error {
-	args := msg.CommandArguments()
-	parsedOptions, err := parseOptions(args)
-	if err != nil {
-		return b.reply(msg.Chat.ID, msg.MessageID, err.Error())
-	}
-	fmt.Println(parsedOptions)
-	return nil
-}
-
 type InitTelegramBotParams struct {
 	APIToken      string
 	SharesManager *ShareStateManager
@@ -93,7 +82,6 @@ func NewTelegramBot(initParams InitTelegramBotParams) (*TelegramBot, error) {
 	tb.handlers[StartCommandName] = tb.handleStart
 	tb.handlers[EchoCommandName] = tb.handleEcho
 	tb.handlers[HelpCommandName] = tb.handleHelp
-	tb.handlers[AddCommandName] = tb.addNewShare
 	return tb, nil
 }
 
@@ -110,6 +98,7 @@ func (b *TelegramBot) run() {
 			continue
 		}
 
+		// TODO: check if user ID is chat whitelist
 		log.Printf("[%s] %s", update.Message.From.UserName, update.Message.Text)
 		cmd := update.Message.Command() // e.g. "start"
 		// args := update.Message.CommandArguments() // e.g. "foo bar"
