@@ -161,6 +161,11 @@ func (state *ShareRoutineState) run(
 		),
 	}
 
+	log.Printf(
+		"share routine started for %s (attempt %v)",
+		state.Config.UniqueName, currentRunAttempt,
+	)
+
 	for {
 		select {
 		case <-shutdownSignalQueue:
@@ -218,6 +223,10 @@ type ShareStateManager struct {
 	Configs map[string]ManagedShareRequestConfig
 }
 
+func (manager *ShareStateManager) CountShares() int {
+	return len(manager.Shares)
+}
+
 func CreateShareStateManager(
 	root env_core.Root, config EditableConfig,
 ) *ShareStateManager {
@@ -243,6 +252,8 @@ func CreateShareStateManager(
 		}
 	}
 
+	numShares := len(stateManager.Shares)
+	log.Printf("ShareStateManager initialized with %d shares", numShares)
 	return &stateManager
 }
 

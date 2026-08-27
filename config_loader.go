@@ -17,7 +17,7 @@ type ManagedShareRequestConfig struct {
 type EditableConfig struct {
 	Version           string                      `yaml:"version"`
 	ShareRequests     []ManagedShareRequestConfig `yaml:"share_requests"`
-	ChatWhitelist     []string                    `yaml:"chat_whitelist"`
+	ChatWhitelist     []int64                     `yaml:"chat_whitelist"`
 	TelegramBotSecret string                      `yaml:"telegram_bot_secret"`
 }
 
@@ -25,7 +25,7 @@ func GenerateNewConfig() EditableConfig {
 	return EditableConfig{
 		Version:       CurrentVersion,
 		ShareRequests: []ManagedShareRequestConfig{},
-		ChatWhitelist: []string{},
+		ChatWhitelist: []int64{},
 	}
 }
 

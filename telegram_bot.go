@@ -1,7 +1,9 @@
 package main
 
 import (
+	"fmt"
 	"log"
+	"slices"
 	"strings"
 
 	tgbotapi "github.com/go-telegram-bot-api/telegram-bot-api/v5"
@@ -16,6 +18,7 @@ type TelegramBot struct {
 	bot                *tgbotapi.BotAPI
 	handlers           map[commandName]CommandHandler
 	sendMessageChannel chan struct{}
+	chatWhitelist      []int64
 }
 
 func (b *TelegramBot) reply(chatID int64, replyTo int, text string) error {
@@ -59,11 +62,13 @@ type InitTelegramBotParams struct {
 	APIToken      string
 	SharesManager *ShareStateManager
 	Debug         bool
+	ChatWhitelist []int64
 }
 
 func NewTelegramBot(initParams InitTelegramBotParams) (*TelegramBot, error) {
 	apiToken := initParams.APIToken
 	debug := initParams.Debug
+	chatWhitelist := initParams.ChatWhitelist
 
 	bot, err := tgbotapi.NewBotAPI(apiToken)
 	if err != nil {
@@ -77,6 +82,7 @@ func NewTelegramBot(initParams InitTelegramBotParams) (*TelegramBot, error) {
 		SharesManager:      initParams.SharesManager,
 		handlers:           make(map[commandName]CommandHandler),
 		sendMessageChannel: make(chan struct{}),
+		chatWhitelist:      chatWhitelist,
 	}
 	// Register supported commands
 	tb.handlers[StartCommandName] = tb.handleStart
@@ -91,6 +97,21 @@ func (b *TelegramBot) run() {
 	u := tgbotapi.NewUpdate(0)
 	u.Timeout = 60
 
+	numShares := b.SharesManager.CountShares()
+	log.Printf("Currently managing %d whitelists.", len(b.chatWhitelist))
+
+	for _, userID := range b.chatWhitelist {
+		log.Printf("whitelisted user: %d", userID)
+		startMessage := tgbotapi.NewMessage(
+			userID, fmt.Sprintf("Bot started with %d share configs.", numShares),
+		)
+		_, sendErr := b.bot.Send(startMessage)
+		if sendErr != nil {
+			// TODO: use a logger instead of log.Println
+			log.Println(sendErr)
+		}
+	}
+
 	updates := b.bot.GetUpdatesChan(u)
 
 	for update := range updates {
@@ -98,7 +119,21 @@ func (b *TelegramBot) run() {
 			continue
 		}
 
-		// TODO: check if user ID is chat whitelist
+		userID := update.Message.From.ID
+		if !slices.Contains(b.chatWhitelist, userID) {
+			// user is not allowed to use the bot
+			errReplyMessage := tgbotapi.NewMessage(
+				update.Message.Chat.ID, "Unauthorized bot user.",
+			)
+			errReplyMessage.ReplyToMessageID = update.Message.MessageID
+			_, sendErr := b.bot.Send(errReplyMessage)
+			if sendErr != nil {
+				// TODO: use a logger instead of log.Println
+				log.Println(sendErr)
+			}
+			continue
+		}
+
 		log.Printf("[%s] %s", update.Message.From.UserName, update.Message.Text)
 		cmd := update.Message.Command() // e.g. "start"
 		// args := update.Message.CommandArguments() // e.g. "foo bar"

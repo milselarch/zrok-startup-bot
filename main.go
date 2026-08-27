@@ -29,6 +29,7 @@ func main() {
 		APIToken:      config.TelegramBotSecret,
 		SharesManager: sharesManager,
 		Debug:         true,
+		ChatWhitelist: config.ChatWhitelist,
 	}
 	bot, err := NewTelegramBot(botParams)
 	if err != nil {
