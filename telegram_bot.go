@@ -5,6 +5,7 @@ import (
 	"log"
 	"slices"
 	"strings"
+	"time"
 
 	tgbotapi "github.com/go-telegram-bot-api/telegram-bot-api/v5"
 )
@@ -19,6 +20,7 @@ type TelegramBot struct {
 	handlers           map[commandName]CommandHandler
 	sendMessageChannel chan struct{}
 	chatWhitelist      []int64
+	isRunning          bool
 }
 
 func (b *TelegramBot) reply(chatID int64, replyTo int, text string) error {
@@ -91,7 +93,47 @@ func NewTelegramBot(initParams InitTelegramBotParams) (*TelegramBot, error) {
 	return tb, nil
 }
 
-func (b *TelegramBot) run() {
+func (b *TelegramBot) pollInBackground() bool {
+	sharesManager := b.SharesManager
+
+	for b.isRunning {
+		for uniqueName, shareState := range sharesManager.Shares {
+			shareMessages := shareState.popMessages()
+			for _, shareMessage := range shareMessages {
+				// broadcast messages to all whitelisted users
+				message := shareMessage.String()
+				b.Broadcast(fmt.Sprintf("Share '%s':\n%s", uniqueName, message))
+			}
+		}
+
+		time.Sleep(1 * time.Second)
+	}
+	return true
+}
+
+func (b *TelegramBot) Broadcast(message string) {
+	for _, userID := range b.chatWhitelist {
+		log.Printf("whitelisted user: %d", userID)
+		startMessage := tgbotapi.NewMessage(userID, message)
+		_, sendErr := b.bot.Send(startMessage)
+		if sendErr != nil {
+			// TODO: use a logger instead of log.Println
+			log.Println(sendErr)
+		}
+	}
+}
+
+func (b *TelegramBot) run() bool {
+	if b.isRunning {
+		return false
+	}
+	b.isRunning = true
+
+	defer func() {
+		b.SharesManager.Stop()
+		b.isRunning = false
+	}()
+
 	b.bot.Debug = b.Debug
 	log.Printf("Authorized on account %s", b.bot.Self.UserName)
 	u := tgbotapi.NewUpdate(0)
@@ -99,19 +141,10 @@ func (b *TelegramBot) run() {
 
 	numShares := b.SharesManager.CountShares()
 	log.Printf("Currently managing %d whitelists.", len(b.chatWhitelist))
+	launchMessage := fmt.Sprintf("Bot started with %d share configs.", numShares)
+	b.Broadcast(launchMessage)
 
-	for _, userID := range b.chatWhitelist {
-		log.Printf("whitelisted user: %d", userID)
-		startMessage := tgbotapi.NewMessage(
-			userID, fmt.Sprintf("Bot started with %d share configs.", numShares),
-		)
-		_, sendErr := b.bot.Send(startMessage)
-		if sendErr != nil {
-			// TODO: use a logger instead of log.Println
-			log.Println(sendErr)
-		}
-	}
-
+	go b.pollInBackground()
 	updates := b.bot.GetUpdatesChan(u)
 
 	for update := range updates {
@@ -164,7 +197,8 @@ func (b *TelegramBot) run() {
 		err := commandHandler(update.Message)
 		if err != nil {
 			log.Println(err)
-			return
 		}
 	}
+
+	return false
 }

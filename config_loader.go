@@ -4,14 +4,27 @@ import (
 	"errors"
 	"log"
 	"os"
+	"strings"
 
 	"github.com/openziti/zrok/v2/sdk/golang/sdk"
 	"gopkg.in/yaml.v2"
 )
 
 type ManagedShareRequestConfig struct {
-	sdk.ShareRequest
-	Enabled bool
+	UniqueName  string          `yaml:"unique_name"`
+	BackendMode sdk.BackendMode `yaml:"backend_mode"`
+	ShareMode   sdk.ShareMode   `yaml:"share_mode"`
+	Target      string          `yaml:"target"`
+	Enabled     bool            `yaml:"enabled"`
+}
+
+func (c ManagedShareRequestConfig) toShareRequest() sdk.ShareRequest {
+	return sdk.ShareRequest{
+		UniqueName:  c.UniqueName,
+		BackendMode: c.BackendMode,
+		ShareMode:   c.ShareMode,
+		Target:      c.Target,
+	}
 }
 
 type EditableConfig struct {
@@ -50,6 +63,14 @@ func ConfigInit() EditableConfig {
 	var config EditableConfig
 	if err := yaml.Unmarshal(configFile, &config); err != nil {
 		log.Fatal(err)
+	}
+	for i, shareRequest := range config.ShareRequests {
+		if strings.TrimSpace(shareRequest.UniqueName) == "" {
+			log.Panicf(
+				"share request at index %d has empty unique name: %+v",
+				i, shareRequest,
+			)
+		}
 	}
 	return config
 }

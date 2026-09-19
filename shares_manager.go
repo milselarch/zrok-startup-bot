@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log"
 	"net"
+	"strings"
 	"sync"
 	"time"
 
@@ -18,6 +19,26 @@ type ShareRoutineMessage struct {
 	runAttempt uint
 	error      error
 	message    string
+}
+
+func (m ShareRoutineMessage) String() string {
+	parts := make([]string, 0, 2)
+	if m.message != "" {
+		parts = append(parts, m.message)
+	}
+	if m.error != nil {
+		parts = append(parts, fmt.Sprintf("error: %v", m.error))
+	}
+
+	body := "<empty>"
+	if len(parts) > 0 {
+		body = strings.Join(parts, "; ")
+	}
+
+	return fmt.Sprintf(
+		"[attempt=%d] %s",
+		m.runAttempt, body,
+	)
 }
 
 type RunAttempt = uint
@@ -44,6 +65,21 @@ func InitShareState(config ManagedShareRequestConfig) ShareRoutineState {
 		shareState: NotRunning,
 		messages:   make(chan ShareRoutineMessage, 32),
 		Config:     config,
+	}
+}
+
+func (state *ShareRoutineState) popMessages() []ShareRoutineMessage {
+	state.mu.Lock()
+	defer state.mu.Unlock()
+
+	messages := make([]ShareRoutineMessage, 0, len(state.messages))
+	for {
+		select {
+		case msg := <-state.messages:
+			messages = append(messages, msg)
+		default:
+			return messages
+		}
 	}
 }
 
@@ -87,10 +123,9 @@ func (state *ShareRoutineState) run(
 	shutdownSignalQueue <-chan struct{},
 ) {
 	defer state.wg.Done()
-
 	messageChannel := state.messages
 
-	shareConfig := state.Config.ShareRequest
+	shareConfig := state.Config.toShareRequest()
 	proxyTarget := shareConfig.Target
 	shr, err := sdk.CreateShare(root, &shareConfig)
 
@@ -101,10 +136,17 @@ func (state *ShareRoutineState) run(
 		if currentRunAttempt != state.currentRunAttempt {
 			return false
 		}
-		messageChannel <- ShareRoutineMessage{
+		cleanupMessage := ShareRoutineMessage{
 			runAttempt: currentRunAttempt,
 			error:      err,
 		}
+
+		log.Printf(fmt.Sprintf(
+			"share routine cleanup for %v (attempt %v):",
+			cleanupMessage, currentRunAttempt,
+		))
+		messageChannel <- cleanupMessage
+
 		state.lastError = err
 		if err != nil {
 			state.shareState = Error
@@ -221,10 +263,22 @@ func (state *ShareRoutineState) run(
 type ShareStateManager struct {
 	Shares  map[string]*ShareRoutineState
 	Configs map[string]ManagedShareRequestConfig
+	stopped bool
 }
 
 func (manager *ShareStateManager) CountShares() int {
 	return len(manager.Shares)
+}
+
+func (manager *ShareStateManager) Stop() bool {
+	if manager.stopped {
+		return false
+	}
+	for _, shareState := range manager.Shares {
+		shareState.Stop()
+	}
+	manager.stopped = true
+	return true
 }
 
 func CreateShareStateManager(
@@ -245,17 +299,19 @@ func CreateShareStateManager(
 	}
 	for _, shareRequest := range shareRequests {
 		uniqueName := shareRequest.UniqueName
+		if strings.TrimSpace(uniqueName) == "" {
+			log.Fatalf("share request has empty unique name: %+v", shareRequest)
+		}
+
 		shareState := InitShareState(shareRequest)
 		stateManager.Shares[uniqueName] = &shareState
 		if err := shareState.Start(root); err != nil {
 			log.Printf("unable to start share %s: %v", uniqueName, err)
 		}
+		time.Sleep(500 * time.Millisecond) // stagger auth requests
 	}
 
 	numShares := len(stateManager.Shares)
 	log.Printf("ShareStateManager initialized with %d shares", numShares)
 	return &stateManager
-}
-
-func (manager *ShareStateManager) run() {
 }
