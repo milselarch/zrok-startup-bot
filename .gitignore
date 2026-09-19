@@ -28,5 +28,12 @@ go.work.sum
 .env
 
 # Editor/IDE
-# .idea/
-# .vscode/
+.idea/
+.vscode/
+
+# all yaml files (with exceptions)
+*.yml
+!*.example.yml
+!.github/**
+!docker-compose.*.example.yml
+!docker-compose.example.yml
