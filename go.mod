@@ -5,7 +5,10 @@ go 1.26
 require (
 	github.com/go-telegram-bot-api/telegram-bot-api/v5 v5.5.1
 	github.com/joho/godotenv v1.5.1
+	github.com/lithammer/dedent v1.1.0
+	github.com/openziti/sdk-golang v1.2.8
 	github.com/openziti/zrok/v2 v2.0.4
+	github.com/spf13/cobra v1.10.1
 	gopkg.in/yaml.v2 v2.4.0
 )
 
@@ -47,6 +50,7 @@ require (
 	github.com/gorilla/mux v1.8.1 // indirect
 	github.com/gorilla/securecookie v1.1.2 // indirect
 	github.com/gorilla/websocket v1.5.3 // indirect
+	github.com/inconshreveable/mousetrap v1.1.0 // indirect
 	github.com/kataras/go-events v0.0.3 // indirect
 	github.com/lufia/plan9stats v0.0.0-20250317134145-8bc96cf8fc35 // indirect
 	github.com/mattn/go-colorable v0.1.14 // indirect
@@ -64,7 +68,6 @@ require (
 	github.com/openziti/foundation/v2 v2.0.77 // indirect
 	github.com/openziti/identity v1.0.116 // indirect
 	github.com/openziti/metrics v1.4.2 // indirect
-	github.com/openziti/sdk-golang v1.2.8 // indirect
 	github.com/openziti/secretstream v0.1.39 // indirect
 	github.com/openziti/transport/v2 v2.0.194 // indirect
 	github.com/orcaman/concurrent-map/v2 v2.0.1 // indirect
@@ -76,6 +79,7 @@ require (
 	github.com/shoenig/go-m1cpu v0.2.1 // indirect
 	github.com/sirupsen/logrus v1.9.3 // indirect
 	github.com/speps/go-hashids v2.0.0+incompatible // indirect
+	github.com/spf13/pflag v1.0.9 // indirect
 	github.com/tklauser/go-sysconf v0.3.15 // indirect
 	github.com/tklauser/numcpus v0.10.0 // indirect
 	github.com/yusufpapurcu/wmi v1.2.4 // indirect

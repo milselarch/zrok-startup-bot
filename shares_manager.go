@@ -9,17 +9,20 @@ import (
 	"sync"
 	"time"
 
+	"github.com/lithammer/dedent"
 	"github.com/openziti/sdk-golang/ziti/edge"
 	"github.com/openziti/zrok/v2/environment/env_core"
-	"github.com/openziti/zrok/v2/rest_server_zrok/operations/share"
 	"github.com/openziti/zrok/v2/sdk/golang/sdk"
 )
 
-type ShareRoutineMessage struct {
-	runAttempt uint
-	error      error
-	message    string
-}
+/*
+TODO:
+	- send share token in Markdown
+	- add cli tool to create zrok shares
+	- add command to start, stop, restart share
+	- include date of last share state update
+	- share token encryption / decryption
+*/
 
 func (m ShareRoutineMessage) String() string {
 	parts := make([]string, 0, 2)
@@ -51,7 +54,7 @@ type ShareRoutineState struct {
 	lastError  error
 	// messages sent out by the share routine
 	messages chan ShareRoutineMessage
-	share    *share.Share
+	share    *sdk.Share
 	Config   ManagedShareRequestConfig
 	// closed to request the current run to stop
 	shutdownSignalQueue chan struct{}
@@ -66,6 +69,26 @@ func InitShareState(config ManagedShareRequestConfig) ShareRoutineState {
 		messages:   make(chan ShareRoutineMessage, 32),
 		Config:     config,
 	}
+}
+
+func (state *ShareRoutineState) GetStateMessage() string {
+	msg := fmt.Sprintf(`
+		Share '%s' [Run Attempt: %d]
+		State: %s
+		Share Token: %s
+		Target: %v
+		Enabled: %v
+	`,
+		state.Config.UniqueName,
+		state.currentRunAttempt,
+		state.shareState,
+		state.share.Token,
+		state.Config.Target,
+		state.Config.Enabled,
+	)
+	// TODO: include share token and frontend endpoints if available
+	msg = dedent.Dedent(msg)
+	return msg
 }
 
 func (state *ShareRoutineState) popMessages() []ShareRoutineMessage {
@@ -124,28 +147,26 @@ func (state *ShareRoutineState) run(
 ) {
 	defer state.wg.Done()
 	messageChannel := state.messages
+	messageProducer := RunAttemptMessageFactory{runAttempt: currentRunAttempt}
 
 	shareConfig := state.Config.toShareRequest()
 	proxyTarget := shareConfig.Target
 	shr, err := sdk.CreateShare(root, &shareConfig)
+	state.share = shr
 
 	doCleanUp := func(err error) bool {
 		state.mu.Lock()
 		defer state.mu.Unlock()
-
 		if currentRunAttempt != state.currentRunAttempt {
 			return false
 		}
-		cleanupMessage := ShareRoutineMessage{
-			runAttempt: currentRunAttempt,
-			error:      err,
-		}
 
+		cleanupMessage := messageProducer.NewError(err)
+		messageChannel <- cleanupMessage
 		log.Printf(fmt.Sprintf(
 			"share routine cleanup for %v (attempt %v):",
 			cleanupMessage, currentRunAttempt,
 		))
-		messageChannel <- cleanupMessage
 
 		state.lastError = err
 		if err != nil {
@@ -155,6 +176,7 @@ func (state *ShareRoutineState) run(
 		}
 		state.currentRunAttempt = 0
 		state.shutdownSignalQueue = nil
+		state.share = nil
 		return true
 	}
 
@@ -196,13 +218,9 @@ func (state *ShareRoutineState) run(
 		}
 	}(conn)
 
-	messageChannel <- ShareRoutineMessage{
-		runAttempt: currentRunAttempt,
-		message: fmt.Sprintf(
-			"routine started (attempt %v)", currentRunAttempt,
-		),
-	}
-
+	messageChannel <- messageProducer.NewSuccess(fmt.Sprintf(
+		"routine started (attempt %v)", currentRunAttempt,
+	))
 	log.Printf(
 		"share routine started for %s (attempt %v)",
 		state.Config.UniqueName, currentRunAttempt,

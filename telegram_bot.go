@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"log"
 	"slices"
+	"sort"
 	"strings"
 	"time"
 
@@ -12,12 +13,18 @@ import (
 
 type CommandHandler func(msg *tgbotapi.Message) error
 
+type CommandHandle struct {
+	description string
+	commandName commandName
+	handler     CommandHandler
+}
+
 type TelegramBot struct {
 	APIToken           string
 	Debug              bool
 	SharesManager      *ShareStateManager
 	bot                *tgbotapi.BotAPI
-	handlers           map[commandName]CommandHandler
+	handlers           map[commandName]CommandHandle
 	sendMessageChannel chan struct{}
 	chatWhitelist      []int64
 	isRunning          bool
@@ -28,6 +35,31 @@ func (b *TelegramBot) reply(chatID int64, replyTo int, text string) error {
 	out.ReplyToMessageID = replyTo
 	_, err := b.bot.Send(out)
 	return err
+}
+
+func (b *TelegramBot) handleListShares(msg *tgbotapi.Message) error {
+	sharesManager := b.SharesManager
+	var shareMessages []string
+
+	sortedNames := make([]string, 0, len(sharesManager.Shares))
+	for key := range sharesManager.Shares {
+		sortedNames = append(sortedNames, key)
+	}
+	sort.Strings(sortedNames)
+
+	for nameIdx := range sortedNames {
+		uniqueShareName := sortedNames[nameIdx]
+		shareState := sharesManager.Shares[uniqueShareName]
+		shareMessage := shareState.GetStateMessage()
+		shareMessages = append(shareMessages, shareMessage)
+	}
+	return b.reply(
+		msg.Chat.ID, msg.MessageID,
+		fmt.Sprintf(
+			"Currently managing %d shares:\n%s",
+			len(shareMessages), strings.Join(shareMessages, "\n"),
+		),
+	)
 }
 
 func (b *TelegramBot) handleStart(msg *tgbotapi.Message) error {
@@ -67,6 +99,41 @@ type InitTelegramBotParams struct {
 	ChatWhitelist []int64
 }
 
+func (b *TelegramBot) generateCommandsHandlers() map[commandName]CommandHandle {
+	handlers := make(map[commandName]CommandHandle)
+	insertHandler := func(
+		command commandName, handler CommandHandler, description string,
+	) {
+		if _, ok := handlers[command]; ok {
+			log.Fatalf("Command handler for %s already exists", command)
+		}
+		handle := CommandHandle{
+			commandName: command,
+			description: description,
+			handler:     handler,
+		}
+		handlers[command] = handle
+	}
+	insertHandler(StartCommandName, b.handleStart, "start bot")
+	insertHandler(EchoCommandName, b.handleEcho, "echo")
+	insertHandler(HelpCommandName, b.handleHelp, "list out commands")
+	insertHandler(ListCommandName, b.handleListShares, "show all shares")
+	return handlers
+}
+
+func generateBotCommands(
+	handlesMap map[commandName]CommandHandle,
+) []tgbotapi.BotCommand {
+	commands := make([]tgbotapi.BotCommand, 0, len(handlesMap))
+	for _, handle := range handlesMap {
+		commands = append(commands, tgbotapi.BotCommand{
+			Command:     string(handle.commandName),
+			Description: handle.description,
+		})
+	}
+	return commands
+}
+
 func NewTelegramBot(initParams InitTelegramBotParams) (*TelegramBot, error) {
 	apiToken := initParams.APIToken
 	debug := initParams.Debug
@@ -82,14 +149,18 @@ func NewTelegramBot(initParams InitTelegramBotParams) (*TelegramBot, error) {
 		Debug:              debug,
 		bot:                bot,
 		SharesManager:      initParams.SharesManager,
-		handlers:           make(map[commandName]CommandHandler),
+		handlers:           make(map[commandName]CommandHandle),
 		sendMessageChannel: make(chan struct{}),
 		chatWhitelist:      chatWhitelist,
 	}
-	// Register supported commands
-	tb.handlers[StartCommandName] = tb.handleStart
-	tb.handlers[EchoCommandName] = tb.handleEcho
-	tb.handlers[HelpCommandName] = tb.handleHelp
+
+	tb.handlers = tb.generateCommandsHandlers()
+	commands := generateBotCommands(tb.handlers)
+	setCommandsConfig := tgbotapi.NewSetMyCommands(commands...)
+	if _, err := bot.Request(setCommandsConfig); err != nil {
+		log.Panic(err)
+	}
+	log.Println("Commands set successfully")
 	return tb, nil
 }
 
@@ -170,7 +241,7 @@ func (b *TelegramBot) run() bool {
 		log.Printf("[%s] %s", update.Message.From.UserName, update.Message.Text)
 		cmd := update.Message.Command() // e.g. "start"
 		// args := update.Message.CommandArguments() // e.g. "foo bar"
-		commandHandler := b.handlers[commandName(cmd)]
+		commandHandler := b.handlers[commandName(cmd)].handler
 
 		if commandHandler == nil {
 			errReplyMessage := tgbotapi.NewMessage(
