@@ -1,11 +1,68 @@
 package main
 
 import (
+	"errors"
+	"fmt"
 	"io"
 	"log"
 	"net"
+	"net/http"
+	"net/http/httputil"
+	"net/url"
+	"strings"
 	"sync"
+	"time"
 )
+
+// parseHTTPTarget "http(s)://host:port/base".
+func parseHTTPTarget(target string) (*url.URL, error) {
+	t := strings.TrimSpace(target)
+	if !strings.Contains(t, "://") {
+		t = "http://" + t
+	}
+	u, err := url.Parse(t)
+	if err != nil {
+		return nil, fmt.Errorf("invalid http target %q: %w", target, err)
+	}
+	if u.Host == "" {
+		return nil, fmt.Errorf("invalid http target %q: missing host", target)
+	}
+	return u, nil
+}
+
+// serveHTTPProxy serves HTTP requests arriving on the zrok listener and
+// reverse-proxies them to target. It blocks until the listener is closed.
+// Returns nil when the listener was closed normally.
+func serveHTTPProxy(listener net.Listener, target string) error {
+	targetURL, err := parseHTTPTarget(target)
+	if err != nil {
+		return err
+	}
+
+	proxy := &httputil.ReverseProxy{
+		Rewrite: func(r *httputil.ProxyRequest) {
+			r.SetURL(targetURL) // also rewrites Host to the target host
+			r.SetXForwarded()
+		},
+		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
+			log.Printf("http proxy %s %s -> %s failed: %v",
+				r.Method, r.URL.Path, targetURL, err)
+			http.Error(w, "bad gateway", http.StatusBadGateway)
+		},
+	}
+
+	server := &http.Server{
+		Handler:           proxy,
+		ReadHeaderTimeout: 30 * time.Second,
+		IdleTimeout:       120 * time.Second,
+	}
+
+	err = server.Serve(listener)
+	if errors.Is(err, net.ErrClosed) || errors.Is(err, http.ErrServerClosed) {
+		return nil
+	}
+	return err
+}
 
 // proxyConnTCP forwards bytes both ways until both copy loops finish.
 // It uses half-close where possible so SSH can finish cleanly.
@@ -72,4 +129,34 @@ func proxyConnUDP(src net.Conn, target string) {
 	wg.Wait()
 	_ = src.Close()
 	_ = dst.Close()
+}
+
+type singleHTTPConnListener struct {
+	net.Conn
+	once sync.Once
+}
+
+func (l *singleHTTPConnListener) Accept() (net.Conn, error) {
+	if l.Conn == nil {
+		return nil, net.ErrClosed
+	}
+	c := l.Conn
+	l.Conn = nil
+	return c, nil
+}
+
+func (l *singleHTTPConnListener) Close() error {
+	if l.Conn == nil {
+		return nil
+	}
+	c := l.Conn
+	l.Conn = nil
+	return c.Close()
+}
+
+func (l *singleHTTPConnListener) Addr() net.Addr {
+	if l.Conn == nil {
+		return nil
+	}
+	return l.Conn.LocalAddr()
 }

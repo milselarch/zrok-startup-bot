@@ -6,6 +6,7 @@ import (
 	"os"
 	"strings"
 
+	"github.com/milselarch/zrok-startup-bot/pkg/constants"
 	"github.com/openziti/zrok/v2/sdk/golang/sdk"
 	"gopkg.in/yaml.v2"
 )
@@ -36,22 +37,22 @@ type EditableConfig struct {
 
 func GenerateNewConfig() EditableConfig {
 	return EditableConfig{
-		Version:       CurrentVersion,
+		Version:       constants.CurrentVersion,
 		ShareRequests: []ManagedShareRequestConfig{},
 		ChatWhitelist: []int64{},
 	}
 }
 
 func ConfigInit() EditableConfig {
-	configFile, err := os.ReadFile(ConfigPath)
+	configFile, err := os.ReadFile(constants.ConfigPath)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			// config file does not exist (not initialized)
-			log.Println(ConfigPath + " does not exist")
+			log.Println(constants.ConfigPath + " does not exist")
 			defaultConfig := GenerateNewConfig()
 			configFile, err = yaml.Marshal(defaultConfig)
-			log.Printf("created default at %s", ConfigPath)
-			err = os.WriteFile(ConfigPath, configFile, 0644)
+			log.Printf("created default at %s", constants.ConfigPath)
+			err = os.WriteFile(constants.ConfigPath, configFile, 0644)
 			if err != nil {
 				log.Panic(err)
 			}

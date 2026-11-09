@@ -1,11 +1,11 @@
-// cli.go
-package main
+package config
 
 import (
 	"fmt"
 	"log"
 	"os"
 
+	"github.com/milselarch/zrok-startup-bot/pkg/constants"
 	"github.com/openziti/zrok/v2/sdk/golang/sdk"
 	"github.com/spf13/cobra"
 	"gopkg.in/yaml.v2"
@@ -17,7 +17,7 @@ func SaveConfig(config EditableConfig) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(ConfigPath, data, 0644)
+	return os.WriteFile(constants.ConfigPath, data, 0644)
 }
 
 func findShareIndex(config EditableConfig, name string) int {

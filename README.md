@@ -9,4 +9,12 @@ even with a chat whitelist)
 1. command to get chat ID
 2. only reply to allowed chat IDs
 3. command to list shares
-4. command to restart share
+4. command to start share
+5. command to stop share
+6. command to restart share
+7. test that HTTP traffic works
+8. build CLI to connect with encrypted tokens
+
+## DONE:
+1. command to list shares
+2. 

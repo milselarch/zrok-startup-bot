@@ -63,6 +63,13 @@ type ShareRoutineState struct {
 	lastRunAttempt    RunAttempt
 }
 
+func (state *ShareRoutineState) ResolveShareToken() string {
+	if state.share == nil {
+		return ""
+	}
+	return state.share.Token
+}
+
 func InitShareState(config ManagedShareRequestConfig) ShareRoutineState {
 	return ShareRoutineState{
 		shareState: NotRunning,
@@ -82,7 +89,7 @@ func (state *ShareRoutineState) GetStateMessage() string {
 		state.Config.UniqueName,
 		state.currentRunAttempt,
 		state.shareState,
-		state.share.Token,
+		state.ResolveShareToken(),
 		state.Config.Target,
 		state.Config.Enabled,
 	)
@@ -267,8 +274,25 @@ func (state *ShareRoutineState) run(
 			go proxyConnTCP(c, proxyTarget)
 		case sdk.UdpTunnelBackendMode:
 			go proxyConnUDP(c, proxyTarget)
+		case sdk.WebBackendMode, sdk.ProxyBackendMode:
+			go func(conn net.Conn) {
+				if err := serveHTTPProxy(
+					&singleHTTPConnListener{Conn: conn}, proxyTarget,
+				); err != nil {
+					log.Printf(
+						"http backend %s failed: %v",
+						state.Config.BackendMode, err,
+					)
+					_ = conn.Close()
+				}
+			}(c)
 		default:
 			_ = c.Close()
+			doCleanUp(fmt.Errorf(
+				"unsupported backend mode %q for share %s",
+				state.Config.BackendMode,
+				state.Config.UniqueName,
+			))
 			log.Printf(
 				"unsupported backend mode %q for share %s",
 				state.Config.BackendMode,
