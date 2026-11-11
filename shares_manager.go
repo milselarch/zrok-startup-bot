@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/lithammer/dedent"
+	"github.com/milselarch/zrok-startup-bot/zrok_validators"
 	"github.com/openziti/sdk-golang/ziti/edge"
 	"github.com/openziti/zrok/v2/environment/env_core"
 	"github.com/openziti/zrok/v2/sdk/golang/sdk"
@@ -50,7 +51,7 @@ type ShareRoutineState struct {
 	mu sync.Mutex
 	wg sync.WaitGroup
 
-	shareState shareState
+	shareState zrok_validators.ShareState
 	lastError  error
 	// messages sent out by the share routine
 	messages chan ShareRoutineMessage
@@ -72,7 +73,7 @@ func (state *ShareRoutineState) ResolveShareToken() string {
 
 func InitShareState(config ManagedShareRequestConfig) ShareRoutineState {
 	return ShareRoutineState{
-		shareState: NotRunning,
+		shareState: zrok_validators.NotRunning,
 		messages:   make(chan ShareRoutineMessage, 32),
 		Config:     config,
 	}
@@ -128,7 +129,7 @@ func (state *ShareRoutineState) Start(root env_core.Root) error {
 	state.currentRunAttempt = currentRunAttempt
 	state.lastRunAttempt = currentRunAttempt
 	state.lastError = nil
-	state.shareState = Starting
+	state.shareState = zrok_validators.Starting
 	state.shutdownSignalQueue = make(chan struct{})
 
 	state.wg.Add(1)
@@ -156,11 +157,6 @@ func (state *ShareRoutineState) run(
 	messageChannel := state.messages
 	messageProducer := RunAttemptMessageFactory{runAttempt: currentRunAttempt}
 
-	shareConfig := state.Config.toShareRequest()
-	proxyTarget := shareConfig.Target
-	shr, err := sdk.CreateShare(root, &shareConfig)
-	state.share = shr
-
 	doCleanUp := func(err error) bool {
 		state.mu.Lock()
 		defer state.mu.Unlock()
@@ -177,9 +173,9 @@ func (state *ShareRoutineState) run(
 
 		state.lastError = err
 		if err != nil {
-			state.shareState = Error
+			state.shareState = zrok_validators.Error
 		} else {
-			state.shareState = NotRunning
+			state.shareState = zrok_validators.NotRunning
 		}
 		state.currentRunAttempt = 0
 		state.shutdownSignalQueue = nil
@@ -187,10 +183,23 @@ func (state *ShareRoutineState) run(
 		return true
 	}
 
-	if err != nil {
-		doCleanUp(err)
+	shareConfig, validateErr := state.Config.toShareRequest()
+	if validateErr != nil {
+		doCleanUp(validateErr)
+		return
+	} else if shareConfig == nil {
+		log.Panic("SHARE_CONFIG SHOULD NOT BE NIL")
+	}
+
+	proxyTarget := shareConfig.Target
+	shr, createErr := sdk.CreateShare(root, shareConfig)
+	if createErr != nil {
+		doCleanUp(createErr)
 		return
 	}
+
+	state.share = shr
+
 	defer func() {
 		err := sdk.DeleteShare(root, shr)
 		doCleanUp(err)
@@ -204,7 +213,7 @@ func (state *ShareRoutineState) run(
 
 	state.mu.Lock()
 	if currentRunAttempt == state.currentRunAttempt {
-		state.shareState = Running
+		state.shareState = zrok_validators.Running
 	}
 	state.mu.Unlock()
 

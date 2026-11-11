@@ -9,13 +9,14 @@ import (
 	"time"
 
 	tgbotapi "github.com/go-telegram-bot-api/telegram-bot-api/v5"
+	"github.com/milselarch/zrok-startup-bot/zrok_validators"
 )
 
 type CommandHandler func(msg *tgbotapi.Message) error
 
 type CommandHandle struct {
 	description string
-	commandName commandName
+	commandName zrok_validators.CommandName
 	handler     CommandHandler
 }
 
@@ -24,7 +25,7 @@ type TelegramBot struct {
 	Debug              bool
 	SharesManager      *ShareStateManager
 	bot                *tgbotapi.BotAPI
-	handlers           map[commandName]CommandHandle
+	handlers           map[zrok_validators.CommandName]CommandHandle
 	sendMessageChannel chan struct{}
 	chatWhitelist      []int64
 	isRunning          bool
@@ -62,10 +63,17 @@ func (b *TelegramBot) handleListShares(msg *tgbotapi.Message) error {
 	)
 }
 
+func (b *TelegramBot) handleChatDetails(msg *tgbotapi.Message) error {
+	return b.reply(
+		msg.Chat.ID, msg.MessageID,
+		fmt.Sprintf("Your chat ID is %d", msg.Chat.ID),
+	)
+}
+
 func (b *TelegramBot) handleStart(msg *tgbotapi.Message) error {
 	return b.reply(
 		msg.Chat.ID, msg.MessageID,
-		string("Welcome! Try /"+HelpCommandName),
+		string("Welcome! Try /"+zrok_validators.HelpCommandName),
 	)
 }
 
@@ -74,7 +82,7 @@ func (b *TelegramBot) handleEcho(msg *tgbotapi.Message) error {
 	if args == "" {
 		return b.reply(
 			msg.Chat.ID, msg.MessageID,
-			string("Usage: /"+EchoCommandName+" <text>"),
+			string("Usage: /"+zrok_validators.EchoCommandName+" <text>"),
 		)
 	}
 	return b.reply(msg.Chat.ID, msg.MessageID, args)
@@ -99,10 +107,11 @@ type InitTelegramBotParams struct {
 	ChatWhitelist []int64
 }
 
-func (b *TelegramBot) generateCommandsHandlers() map[commandName]CommandHandle {
-	handlers := make(map[commandName]CommandHandle)
+func (b *TelegramBot) generateCommandsHandlers() map[zrok_validators.CommandName]CommandHandle {
+	handlers := make(map[zrok_validators.CommandName]CommandHandle)
 	insertHandler := func(
-		command commandName, handler CommandHandler, description string,
+		command zrok_validators.CommandName, handler CommandHandler,
+		description string,
 	) {
 		if _, ok := handlers[command]; ok {
 			log.Fatalf("Command handler for %s already exists", command)
@@ -114,15 +123,16 @@ func (b *TelegramBot) generateCommandsHandlers() map[commandName]CommandHandle {
 		}
 		handlers[command] = handle
 	}
-	insertHandler(StartCommandName, b.handleStart, "start bot")
-	insertHandler(EchoCommandName, b.handleEcho, "echo")
-	insertHandler(HelpCommandName, b.handleHelp, "list out commands")
-	insertHandler(ListCommandName, b.handleListShares, "show all shares")
+	insertHandler(zrok_validators.StartCommandName, b.handleStart, "start bot")
+	insertHandler(zrok_validators.EchoCommandName, b.handleEcho, "echo")
+	insertHandler(zrok_validators.HelpCommandName, b.handleHelp, "list out commands")
+	insertHandler(zrok_validators.ListCommandName, b.handleListShares, "show all shares")
+	insertHandler(zrok_validators.ChatDetailsCommandName, b.handleChatDetails, "get chat details")
 	return handlers
 }
 
 func generateBotCommands(
-	handlesMap map[commandName]CommandHandle,
+	handlesMap map[zrok_validators.CommandName]CommandHandle,
 ) []tgbotapi.BotCommand {
 	commands := make([]tgbotapi.BotCommand, 0, len(handlesMap))
 	for _, handle := range handlesMap {
@@ -149,7 +159,7 @@ func NewTelegramBot(initParams InitTelegramBotParams) (*TelegramBot, error) {
 		Debug:              debug,
 		bot:                bot,
 		SharesManager:      initParams.SharesManager,
-		handlers:           make(map[commandName]CommandHandle),
+		handlers:           make(map[zrok_validators.CommandName]CommandHandle),
 		sendMessageChannel: make(chan struct{}),
 		chatWhitelist:      chatWhitelist,
 	}
@@ -238,15 +248,18 @@ func (b *TelegramBot) run() bool {
 			continue
 		}
 
-		log.Printf("[%s] %s", update.Message.From.UserName, update.Message.Text)
+		log.Printf(
+			"[%s] %s", update.Message.From.UserName,
+			update.Message.Text,
+		)
 		cmd := update.Message.Command() // e.g. "start"
 		// args := update.Message.CommandArguments() // e.g. "foo bar"
-		commandHandler := b.handlers[commandName(cmd)].handler
+		commandHandler := b.handlers[zrok_validators.CommandName(cmd)].handler
 
 		if commandHandler == nil {
 			errReplyMessage := tgbotapi.NewMessage(
 				update.Message.Chat.ID,
-				string("Unknown command. Try /"+HelpCommandName),
+				string("Unknown command. Try /"+zrok_validators.HelpCommandName),
 			)
 			errReplyMessage.ReplyToMessageID = update.Message.MessageID
 			_, sendErr := b.bot.Send(errReplyMessage)

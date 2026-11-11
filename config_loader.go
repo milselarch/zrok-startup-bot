@@ -2,11 +2,13 @@ package main
 
 import (
 	"errors"
+	"fmt"
 	"log"
 	"os"
 	"strings"
 
 	"github.com/milselarch/zrok-startup-bot/pkg/constants"
+	"github.com/milselarch/zrok-startup-bot/zrok_validators"
 	"github.com/openziti/zrok/v2/sdk/golang/sdk"
 	"gopkg.in/yaml.v2"
 )
@@ -19,13 +21,46 @@ type ManagedShareRequestConfig struct {
 	Enabled     bool            `yaml:"enabled"`
 }
 
-func (c ManagedShareRequestConfig) toShareRequest() sdk.ShareRequest {
-	return sdk.ShareRequest{
+func (c ManagedShareRequestConfig) ValidateConfig() error {
+	if c.UniqueName == "" {
+		return fmt.Errorf(
+			"unique Name cannot be empty (share request: %v)", c,
+		)
+	}
+
+	uniqueShareName := c.UniqueName
+	if !zrok_validators.IsValidBackendMode(string(c.BackendMode)) {
+		log.Panicf("share request [%s] has invalid backend mode %q (valid: %v)",
+			uniqueShareName, c.BackendMode,
+			zrok_validators.ValidBackendModes(),
+		)
+	}
+	if !zrok_validators.IsValidShareMode(string(c.ShareMode)) {
+		log.Panicf("share request [%s] has invalid share mode %q (valid: %v)",
+			uniqueShareName, c.ShareMode,
+			zrok_validators.ValidShareModes(),
+		)
+	}
+	if err := zrok_validators.ValidateTarget(c.BackendMode, c.Target); err != nil {
+		return fmt.Errorf(
+			"share %s has invalid target: %w",
+			uniqueShareName, err,
+		)
+	}
+	return nil
+}
+
+func (c ManagedShareRequestConfig) toShareRequest() (*sdk.ShareRequest, error) {
+	if validateErr := c.ValidateConfig(); validateErr != nil {
+		return nil, validateErr
+	}
+	shareRequest := sdk.ShareRequest{
 		UniqueName:  c.UniqueName,
 		BackendMode: c.BackendMode,
 		ShareMode:   c.ShareMode,
 		Target:      c.Target,
 	}
+	return &shareRequest, nil
 }
 
 type EditableConfig struct {

@@ -1,5 +1,7 @@
 package main
 
+//go:generate go run ./tools/enumgen
+
 import (
 	"fmt"
 	"log"
