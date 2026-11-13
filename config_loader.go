@@ -24,19 +24,19 @@ type ManagedShareRequestConfig struct {
 func (c ManagedShareRequestConfig) ValidateConfig() error {
 	if c.UniqueName == "" {
 		return fmt.Errorf(
-			"unique Name cannot be empty (share request: %v)", c,
+			"unique_name cannot be empty (share request: %v)", c,
 		)
 	}
 
 	uniqueShareName := c.UniqueName
 	if !zrok_validators.IsValidBackendMode(string(c.BackendMode)) {
-		log.Panicf("share request [%s] has invalid backend mode %q (valid: %v)",
+		return fmt.Errorf("share request [%s] has invalid backend_mode %q (valid: %v)",
 			uniqueShareName, c.BackendMode,
 			zrok_validators.ValidBackendModes(),
 		)
 	}
 	if !zrok_validators.IsValidShareMode(string(c.ShareMode)) {
-		log.Panicf("share request [%s] has invalid share mode %q (valid: %v)",
+		return fmt.Errorf("share request [%s] has invalid share_mode %q (valid: %v)",
 			uniqueShareName, c.ShareMode,
 			zrok_validators.ValidShareModes(),
 		)
@@ -100,11 +100,15 @@ func ConfigInit() EditableConfig {
 	if err := yaml.Unmarshal(configFile, &config); err != nil {
 		log.Fatal(err)
 	}
-	for i, shareRequest := range config.ShareRequests {
-		if strings.TrimSpace(shareRequest.UniqueName) == "" {
+	for i, shareRequestConfig := range config.ShareRequests {
+		if validateErr := shareRequestConfig.ValidateConfig(); validateErr != nil {
+			log.Println(fmt.Errorf("share request at index %d failed validation", i))
+			log.Panicf(validateErr.Error())
+		}
+		if strings.TrimSpace(shareRequestConfig.UniqueName) == "" {
 			log.Panicf(
 				"share request at index %d has empty unique name: %+v",
-				i, shareRequest,
+				i, shareRequestConfig,
 			)
 		}
 	}

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"log"
@@ -9,7 +10,9 @@ import (
 	"sync"
 	"time"
 
+	tgbotapi "github.com/go-telegram-bot-api/telegram-bot-api/v5"
 	"github.com/lithammer/dedent"
+	"github.com/milselarch/zrok-startup-bot/tools/markdown"
 	"github.com/milselarch/zrok-startup-bot/zrok_validators"
 	"github.com/openziti/sdk-golang/ziti/edge"
 	"github.com/openziti/zrok/v2/environment/env_core"
@@ -51,14 +54,14 @@ type ShareRoutineState struct {
 	mu sync.Mutex
 	wg sync.WaitGroup
 
-	shareState zrok_validators.ShareState
-	lastError  error
+	shareStateStatus zrok_validators.ShareStateStatus
+	lastError        error
 	// messages sent out by the share routine
 	messages chan ShareRoutineMessage
 	share    *sdk.Share
 	Config   ManagedShareRequestConfig
 	// closed to request the current run to stop
-	shutdownSignalQueue chan struct{}
+	cancelRun context.CancelFunc
 	// run attempt for currently running share, 0 if not running
 	currentRunAttempt RunAttempt
 	lastRunAttempt    RunAttempt
@@ -73,9 +76,9 @@ func (state *ShareRoutineState) ResolveShareToken() string {
 
 func InitShareState(config ManagedShareRequestConfig) ShareRoutineState {
 	return ShareRoutineState{
-		shareState: zrok_validators.NotRunning,
-		messages:   make(chan ShareRoutineMessage, 32),
-		Config:     config,
+		shareStateStatus: zrok_validators.NotRunningStatus,
+		messages:         make(chan ShareRoutineMessage, 32),
+		Config:           config,
 	}
 }
 
@@ -89,14 +92,41 @@ func (state *ShareRoutineState) GetStateMessage() string {
 	`,
 		state.Config.UniqueName,
 		state.currentRunAttempt,
-		state.shareState,
+		state.shareStateStatus,
 		state.ResolveShareToken(),
 		state.Config.Target,
 		state.Config.Enabled,
 	)
 	// TODO: include share token and frontend endpoints if available
-	msg = dedent.Dedent(msg)
+	msg = strings.Trim(dedent.Dedent(msg), "\n")
 	return msg
+}
+
+func (state *ShareRoutineState) GetMarkdownStateMessage() string {
+	esc := func(v any) string {
+		return tgbotapi.EscapeText(tgbotapi.ModeMarkdownV2, fmt.Sprint(v))
+	}
+
+	token := state.ResolveShareToken()
+	tokenStr := "N/A"
+	if token != "" {
+		tokenStr = markdown.EscapeMonospace(token)
+	}
+
+	lines := []string{
+		fmt.Sprintf("Share %s",
+			markdown.EscapeMonospace(state.Config.UniqueName),
+		),
+		fmt.Sprintf(
+			"\\[Run Attempt: %s\\]",
+			esc(state.currentRunAttempt),
+		),
+		"State: " + esc(state.shareStateStatus),
+		"Share Token: " + tokenStr,
+		"Target: " + esc(state.Config.Target),
+		"Enabled: " + esc(state.Config.Enabled),
+	}
+	return strings.Join(lines, "\n")
 }
 
 func (state *ShareRoutineState) popMessages() []ShareRoutineMessage {
@@ -129,29 +159,29 @@ func (state *ShareRoutineState) Start(root env_core.Root) error {
 	state.currentRunAttempt = currentRunAttempt
 	state.lastRunAttempt = currentRunAttempt
 	state.lastError = nil
-	state.shareState = zrok_validators.Starting
-	state.shutdownSignalQueue = make(chan struct{})
+	state.shareStateStatus = zrok_validators.StartingStatus
 
+	ctx, cancel := context.WithCancel(context.Background())
+	state.cancelRun = cancel
 	state.wg.Add(1)
-	go state.run(root, currentRunAttempt, state.shutdownSignalQueue)
+	go state.run(ctx, root, currentRunAttempt)
 	return nil
 }
 
 func (state *ShareRoutineState) Stop() {
 	state.mu.Lock()
-	shutdownSignal := state.shutdownSignalQueue
+	cancel := state.cancelRun
 	state.mu.Unlock()
-
-	if shutdownSignal != nil {
-		close(shutdownSignal)
+	if cancel != nil {
+		cancel() // safe to call multiple times
 	}
 	state.wg.Wait()
 }
 
 func (state *ShareRoutineState) run(
+	ctx context.Context,
 	root env_core.Root,
 	currentRunAttempt RunAttempt,
-	shutdownSignalQueue <-chan struct{},
 ) {
 	defer state.wg.Done()
 	messageChannel := state.messages
@@ -173,12 +203,11 @@ func (state *ShareRoutineState) run(
 
 		state.lastError = err
 		if err != nil {
-			state.shareState = zrok_validators.Error
+			state.shareStateStatus = zrok_validators.ErrorStatus
 		} else {
-			state.shareState = zrok_validators.NotRunning
+			state.shareStateStatus = zrok_validators.NotRunningStatus
 		}
 		state.currentRunAttempt = 0
-		state.shutdownSignalQueue = nil
 		state.share = nil
 		return true
 	}
@@ -213,7 +242,7 @@ func (state *ShareRoutineState) run(
 
 	state.mu.Lock()
 	if currentRunAttempt == state.currentRunAttempt {
-		state.shareState = zrok_validators.Running
+		state.shareStateStatus = zrok_validators.RunningStatus
 	}
 	state.mu.Unlock()
 
@@ -221,7 +250,7 @@ func (state *ShareRoutineState) run(
 	defer close(listenerDone)
 	go func() {
 		select {
-		case <-shutdownSignalQueue:
+		case <-ctx.Done():
 			_ = conn.Close()
 		case <-listenerDone:
 		}
@@ -244,7 +273,7 @@ func (state *ShareRoutineState) run(
 
 	for {
 		select {
-		case <-shutdownSignalQueue:
+		case <-ctx.Done():
 			// read from shutdown signals queue if there is data
 			doCleanUp(fmt.Errorf(
 				"shutdown requested for attempt %v", currentRunAttempt,
@@ -258,7 +287,7 @@ func (state *ShareRoutineState) run(
 			// Listener closed
 			if errors.Is(err, net.ErrClosed) {
 				select {
-				case <-shutdownSignalQueue:
+				case <-ctx.Done():
 					// cleanup if we're being told to shut down anyway
 					// after receiving connection data
 					doCleanUp(nil)
@@ -330,6 +359,12 @@ func (manager *ShareStateManager) Stop() bool {
 	}
 	manager.stopped = true
 	return true
+}
+
+func (manager *ShareStateManager) LookupShareState(
+	shareName string,
+) *ShareRoutineState {
+	return manager.Shares[shareName]
 }
 
 func CreateShareStateManager(

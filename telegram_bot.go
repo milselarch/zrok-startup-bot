@@ -51,14 +51,14 @@ func (b *TelegramBot) handleListShares(msg *tgbotapi.Message) error {
 	for nameIdx := range sortedNames {
 		uniqueShareName := sortedNames[nameIdx]
 		shareState := sharesManager.Shares[uniqueShareName]
-		shareMessage := shareState.GetStateMessage()
+		shareMessage := shareState.GetMarkdownStateMessage()
 		shareMessages = append(shareMessages, shareMessage)
 	}
-	return b.reply(
+	return b.replyMarkdown(
 		msg.Chat.ID, msg.MessageID,
 		fmt.Sprintf(
-			"Currently managing %d shares:\n%s",
-			len(shareMessages), strings.Join(shareMessages, "\n"),
+			"Currently managing %d shares:\n\n%s",
+			len(shareMessages), strings.Join(shareMessages, "\n\n"),
 		),
 	)
 }
@@ -74,6 +74,39 @@ func (b *TelegramBot) handleStart(msg *tgbotapi.Message) error {
 	return b.reply(
 		msg.Chat.ID, msg.MessageID,
 		string("Welcome! Try /"+zrok_validators.HelpCommandName),
+	)
+}
+
+func (b *TelegramBot) handleStop(msg *tgbotapi.Message) error {
+	if b.SharesManager == nil {
+		log.Panicf("SHARES MANAGER IS MISSING")
+	}
+	shareName := msg.CommandArguments()
+	shareState := b.SharesManager.LookupShareState(shareName)
+
+	if shareState == nil {
+		return b.reply(
+			msg.Chat.ID, msg.MessageID,
+			"Share with name [%s] not found",
+		)
+	}
+	if shareState.shareStateStatus != zrok_validators.RunningStatus {
+		return b.reply(
+			msg.Chat.ID, msg.MessageID,
+			fmt.Sprintf(
+				"Share [%s] is not currently running (state is %s)",
+				shareName, shareState.shareStateStatus,
+			),
+		)
+	}
+	shareState.Stop()
+
+	return b.reply(
+		msg.Chat.ID, msg.MessageID,
+		fmt.Sprintf(
+			"Stop request initiated for share [%s]",
+			shareName,
+		),
 	)
 }
 
@@ -128,6 +161,7 @@ func (b *TelegramBot) generateCommandsHandlers() map[zrok_validators.CommandName
 	insertHandler(zrok_validators.HelpCommandName, b.handleHelp, "list out commands")
 	insertHandler(zrok_validators.ListCommandName, b.handleListShares, "show all shares")
 	insertHandler(zrok_validators.ChatDetailsCommandName, b.handleChatDetails, "get chat details")
+	insertHandler(zrok_validators.StopCommandName, b.handleStop, "stop a share")
 	return handlers
 }
 
@@ -202,6 +236,14 @@ func (b *TelegramBot) Broadcast(message string) {
 			log.Println(sendErr)
 		}
 	}
+}
+
+func (b *TelegramBot) replyMarkdown(chatID int64, replyTo int, text string) error {
+	out := tgbotapi.NewMessage(chatID, text)
+	out.ReplyToMessageID = replyTo
+	out.ParseMode = tgbotapi.ModeMarkdownV2
+	_, err := b.bot.Send(out)
+	return err
 }
 
 func (b *TelegramBot) run() bool {

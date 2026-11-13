@@ -8,18 +8,17 @@ const (
 	HelpCommandName        CommandName = "help"
 	ChatDetailsCommandName CommandName = "chat_details"
 
-	AddCommandName    CommandName = "add"
-	ListCommandName   CommandName = "list"
-	EditCommandName   CommandName = "edit"
-	DeleteCommandName CommandName = "delete"
-	ReloadCommandName CommandName = "reload"
+	AddCommandName     CommandName = "add"
+	ListCommandName    CommandName = "list"
+	StopCommandName    CommandName = "stop"
+	RestartCommandName CommandName = "reload"
 )
 
-type ShareState string
+type ShareStateStatus string
 
 const (
-	NotRunning ShareState = "NOT_RUNNING"
-	Starting   ShareState = "STARTING"
-	Running    ShareState = "RUNNING"
-	Error      ShareState = "ERROR"
+	NotRunningStatus ShareStateStatus = "NOT_RUNNING"
+	StartingStatus   ShareStateStatus = "STARTING"
+	RunningStatus    ShareStateStatus = "RUNNING"
+	ErrorStatus      ShareStateStatus = "ERROR"
 )
