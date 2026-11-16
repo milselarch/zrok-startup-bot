@@ -1,12 +1,36 @@
 package main
 
-import "time"
+import (
+	"fmt"
+	"strings"
+	"time"
+)
 
 type ShareRoutineMessage struct {
 	runAttempt uint
 	error      error
 	message    string
 	timestamp  uint
+}
+
+func (m ShareRoutineMessage) String() string {
+	parts := make([]string, 0, 2)
+	if m.message != "" {
+		parts = append(parts, m.message)
+	}
+	if m.error != nil {
+		parts = append(parts, fmt.Sprintf("error: %v", m.error))
+	}
+
+	body := "<empty>"
+	if len(parts) > 0 {
+		body = strings.Join(parts, "; ")
+	}
+
+	return fmt.Sprintf(
+		"[attempt=%d] %s",
+		m.runAttempt, body,
+	)
 }
 
 func NewShareRoutineMessageError(runAttempt uint, err error) ShareRoutineMessage {

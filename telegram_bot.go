@@ -71,10 +71,26 @@ func (b *TelegramBot) handleChatDetails(msg *tgbotapi.Message) error {
 }
 
 func (b *TelegramBot) handleStart(msg *tgbotapi.Message) error {
-	return b.reply(
-		msg.Chat.ID, msg.MessageID,
-		string("Welcome! Try /"+zrok_validators.HelpCommandName),
-	)
+	shareName := msg.CommandArguments()
+	if shareName == "" {
+		replyMsg := string(
+			"Welcome! Try /" + zrok_validators.HelpCommandName +
+				" to see available commands or /" + zrok_validators.StartCommandName +
+				" <YOUR_SHARE_NAME> to start a defined share",
+		)
+		return b.reply(
+			msg.Chat.ID, msg.MessageID, replyMsg,
+		)
+	}
+
+	shareState := b.SharesManager.LookupShareState(shareName)
+	if shareState == nil {
+		return b.reply(
+			msg.Chat.ID, msg.MessageID,
+			"Share with name [%s] not found",
+		)
+	}
+
 }
 
 func (b *TelegramBot) handleStop(msg *tgbotapi.Message) error {
