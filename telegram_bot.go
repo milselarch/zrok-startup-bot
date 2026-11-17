@@ -1,8 +1,10 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"log"
+	"runtime/debug"
 	"slices"
 	"sort"
 	"strings"
@@ -38,6 +40,14 @@ func (b *TelegramBot) reply(chatID int64, replyTo int, text string) error {
 	return err
 }
 
+func (b *TelegramBot) replyTo(msg *tgbotapi.Message, text string) error {
+	if msg == nil {
+		log.Printf("replyTo called with nil message:\n%s", debug.Stack())
+		return errors.New("SOURCE MESSAGE NOT FOUND")
+	}
+	return b.reply(msg.Chat.ID, msg.MessageID, text)
+}
+
 func (b *TelegramBot) handleListShares(msg *tgbotapi.Message) error {
 	sharesManager := b.SharesManager
 	var shareMessages []string
@@ -64,10 +74,7 @@ func (b *TelegramBot) handleListShares(msg *tgbotapi.Message) error {
 }
 
 func (b *TelegramBot) handleChatDetails(msg *tgbotapi.Message) error {
-	return b.reply(
-		msg.Chat.ID, msg.MessageID,
-		fmt.Sprintf("Your chat ID is %d", msg.Chat.ID),
-	)
+	return b.replyTo(msg, fmt.Sprintf("Your chat ID is %d", msg.Chat.ID))
 }
 
 func (b *TelegramBot) handleStart(msg *tgbotapi.Message) error {
@@ -78,19 +85,27 @@ func (b *TelegramBot) handleStart(msg *tgbotapi.Message) error {
 				" to see available commands or /" + zrok_validators.StartCommandName +
 				" <YOUR_SHARE_NAME> to start a defined share",
 		)
-		return b.reply(
-			msg.Chat.ID, msg.MessageID, replyMsg,
-		)
+		return b.replyTo(msg, replyMsg)
 	}
 
-	shareState := b.SharesManager.LookupShareState(shareName)
-	if shareState == nil {
-		return b.reply(
-			msg.Chat.ID, msg.MessageID,
-			"Share with name [%s] not found",
-		)
+	shareState, err := b.SharesManager.LookupFreeShareState(shareName)
+	if err != nil {
+		return b.replyTo(msg, err.Error())
 	}
-
+	if shareState.shareStateStatus == zrok_validators.RunningStatus {
+		return b.replyTo(msg, fmt.Sprintf(
+			"Share [%s] is already running", shareName,
+		))
+	}
+	err = shareState.Start()
+	if err != nil {
+		return b.replyTo(msg, fmt.Sprintf(
+			"Error starting share [%s] - %s", shareName, err.Error(),
+		))
+	}
+	return b.replyTo(msg, fmt.Sprintf(
+		"Share %s started", shareName,
+	))
 }
 
 func (b *TelegramBot) handleStop(msg *tgbotapi.Message) error {
@@ -98,32 +113,49 @@ func (b *TelegramBot) handleStop(msg *tgbotapi.Message) error {
 		log.Panicf("SHARES MANAGER IS MISSING")
 	}
 	shareName := msg.CommandArguments()
-	shareState := b.SharesManager.LookupShareState(shareName)
-
-	if shareState == nil {
-		return b.reply(
-			msg.Chat.ID, msg.MessageID,
-			"Share with name [%s] not found",
-		)
+	shareState, err := b.SharesManager.LookupFreeShareState(shareName)
+	if err != nil {
+		return b.replyTo(msg, err.Error())
 	}
 	if shareState.shareStateStatus != zrok_validators.RunningStatus {
-		return b.reply(
-			msg.Chat.ID, msg.MessageID,
-			fmt.Sprintf(
-				"Share [%s] is not currently running (state is %s)",
-				shareName, shareState.shareStateStatus,
-			),
-		)
+		return b.replyTo(msg, fmt.Sprintf(
+			"Share [%s] is not currently running (state is %s)",
+			shareName, shareState.shareStateStatus,
+		))
 	}
-	shareState.Stop()
 
-	return b.reply(
-		msg.Chat.ID, msg.MessageID,
-		fmt.Sprintf(
-			"Stop request initiated for share [%s]",
-			shareName,
-		),
-	)
+	shareState.Stop()
+	return b.replyTo(msg, fmt.Sprintf(
+		"Stop request initiated for share [%s]",
+		shareName,
+	))
+}
+
+func (b *TelegramBot) handleRestart(msg *tgbotapi.Message) error {
+	if b.SharesManager == nil {
+		log.Panicf("SHARES MANAGER IS MISSING")
+	}
+	shareName := msg.CommandArguments()
+	shareState, err := b.SharesManager.LookupFreeShareState(shareName)
+	if err != nil {
+		return b.replyTo(msg, err.Error())
+	}
+	if shareState.shareStateStatus == zrok_validators.RunningStatus {
+		return b.replyTo(msg, fmt.Sprintf(
+			"Share [%s] is already running", shareName,
+		))
+	}
+
+	err = shareState.Restart()
+	if err != nil {
+		return b.replyTo(msg, fmt.Sprintf(
+			"Error restarting share [%s] - %s", shareName, err.Error(),
+		))
+	}
+	return b.replyTo(msg, fmt.Sprintf(
+		"Restart request initiated for share [%s]",
+		shareName,
+	))
 }
 
 func (b *TelegramBot) handleEcho(msg *tgbotapi.Message) error {
@@ -177,6 +209,7 @@ func (b *TelegramBot) generateCommandsHandlers() map[zrok_validators.CommandName
 	insertHandler(zrok_validators.HelpCommandName, b.handleHelp, "list out commands")
 	insertHandler(zrok_validators.ListCommandName, b.handleListShares, "show all shares")
 	insertHandler(zrok_validators.ChatDetailsCommandName, b.handleChatDetails, "get chat details")
+	insertHandler(zrok_validators.RestartCommandName, b.handleRestart, "restart a share")
 	insertHandler(zrok_validators.StopCommandName, b.handleStop, "stop a share")
 	return handlers
 }
@@ -196,7 +229,7 @@ func generateBotCommands(
 
 func NewTelegramBot(initParams InitTelegramBotParams) (*TelegramBot, error) {
 	apiToken := initParams.APIToken
-	debug := initParams.Debug
+	_debug := initParams.Debug
 	chatWhitelist := initParams.ChatWhitelist
 
 	bot, err := tgbotapi.NewBotAPI(apiToken)
@@ -206,7 +239,7 @@ func NewTelegramBot(initParams InitTelegramBotParams) (*TelegramBot, error) {
 
 	tb := &TelegramBot{
 		APIToken:           apiToken,
-		Debug:              debug,
+		Debug:              _debug,
 		bot:                bot,
 		SharesManager:      initParams.SharesManager,
 		handlers:           make(map[zrok_validators.CommandName]CommandHandle),

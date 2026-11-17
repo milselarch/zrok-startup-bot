@@ -20,6 +20,7 @@ func main() {
 	// var telegramBotSecret = os.Getenv("TELEGRAM_BOT_SECRET")
 	config := ConfigInit()
 	fmt.Println("Hello, World!")
+	// load zrok root config info
 	root, err := environment.LoadRoot()
 	if err != nil {
 		log.Printf("Failed to load root environment")

@@ -20,6 +20,8 @@ TODO:
 */
 
 type ShareStateManager struct {
+	// zrok root config info
+	Root    env_core.Root
 	Shares  map[string]*ShareRoutineState
 	Configs map[string]ManagedShareRequestConfig
 	stopped bool
@@ -55,15 +57,14 @@ func (manager *ShareStateManager) LookupFreeShareState(
 			"share with name [%s] not found", shareName,
 		))
 	}
-
-	if shareState.GetIsLocked() {
+	if shareState.GetIsLifecycleLocked() {
 		prettyShareState := shareState.GetPrettyShareStatus()
 		// TODO: reply that we're locked, as well as share state
 		return nil, errors.New(fmt.Sprintf(
-			"share [%s] "
+			"share [%s] is currently busy (%s), try again later",
+			shareName, prettyShareState,
 		))
 	}
-
 	return shareState, nil
 }
 
@@ -89,9 +90,9 @@ func CreateShareStateManager(
 			log.Fatalf("share request has empty unique name: %+v", shareRequest)
 		}
 
-		shareState := InitShareState(shareRequest)
+		shareState := InitShareState(shareRequest, root)
 		stateManager.Shares[uniqueName] = &shareState
-		if err := shareState.Start(root); err != nil {
+		if err := shareState.Start(); err != nil {
 			log.Printf("unable to start share %s: %v", uniqueName, err)
 		}
 		time.Sleep(500 * time.Millisecond) // stagger auth requests

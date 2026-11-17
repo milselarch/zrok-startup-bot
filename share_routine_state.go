@@ -22,12 +22,16 @@ import (
 type RunAttempt = uint
 
 type ShareRoutineState struct {
+	// zrok root config info
+	Root env_core.Root
+
 	// used to make sure only 1 goroutine is starting / stopping / restarting
 	//  the share routine state at any one time
 	lifecycleMu  sync.Mutex
 	isRestarting bool
-	mu           sync.Mutex
-	wg           sync.WaitGroup
+	// a lock for reading / writing share routine state
+	mu sync.Mutex
+	wg sync.WaitGroup
 
 	shareStateStatus zrok_validators.ShareStateStatus
 	lastError        error
@@ -42,6 +46,10 @@ type ShareRoutineState struct {
 	lastRunAttempt    RunAttempt
 }
 
+func (state *ShareRoutineState) GetShareName() string {
+	return state.Config.UniqueName
+}
+
 func (state *ShareRoutineState) GetPrettyShareStatus() string {
 	shareStatus := state.shareStateStatus
 	prettyShareStatus := formatting.UpperSnakeToCamel(string(shareStatus))
@@ -54,24 +62,35 @@ func (state *ShareRoutineState) GetPrettyShareStatus() string {
 	return prettyShareStatus
 }
 
-func (state *ShareRoutineState) GetIsLocked() bool {
-	// stupid language doesn't have a way of checking if mutex is held
+func (state *ShareRoutineState) GetIsLifecycleLocked() bool {
+	// stupid language doesn't have a way of checking if mutex is held,
+	// so we just acquire it and return true if acquisition succeeds
 	if state.lifecycleMu.TryLock() {
 		defer state.lifecycleMu.Unlock()
-		return true
+		return false
 	}
-	return false
+	return true
 }
 
-func (state *ShareRoutineState) ResolveShareToken() string {
+// caller must hold state.mu
+func (state *ShareRoutineState) resolveShareTokenLocked() string {
 	if state.share == nil {
 		return ""
 	}
 	return state.share.Token
 }
 
-func InitShareState(config ManagedShareRequestConfig) ShareRoutineState {
+func (state *ShareRoutineState) ResolveShareToken() string {
+	state.mu.Lock()
+	defer state.mu.Unlock()
+	return state.resolveShareTokenLocked()
+}
+
+func InitShareState(
+	config ManagedShareRequestConfig, root env_core.Root,
+) ShareRoutineState {
 	return ShareRoutineState{
+		Root:             root,
 		shareStateStatus: zrok_validators.NotRunningStatus,
 		messages:         make(chan ShareRoutineMessage, 32),
 		Config:           config,
@@ -79,6 +98,9 @@ func InitShareState(config ManagedShareRequestConfig) ShareRoutineState {
 }
 
 func (state *ShareRoutineState) GetStateMessage() string {
+	state.mu.Lock()
+	defer state.mu.Unlock()
+
 	msg := fmt.Sprintf(`
 		Share '%s' [Run Attempt: %d]
 		State: %s
@@ -99,6 +121,9 @@ func (state *ShareRoutineState) GetStateMessage() string {
 }
 
 func (state *ShareRoutineState) GetMarkdownStateMessage() string {
+	state.mu.Lock()
+	defer state.mu.Unlock()
+
 	esc := func(v any) string {
 		return tgbotapi.EscapeText(tgbotapi.ModeMarkdownV2, fmt.Sprint(v))
 	}
@@ -146,10 +171,10 @@ func (state *ShareRoutineState) setRestarting(v bool) {
 	state.mu.Unlock()
 }
 
-func (state *ShareRoutineState) Start(root env_core.Root) error {
+func (state *ShareRoutineState) Start() error {
 	state.lifecycleMu.Lock()
 	defer state.lifecycleMu.Unlock()
-	return state.start(root) // current Start body
+	return state.start()
 }
 
 func (state *ShareRoutineState) Stop() {
@@ -158,7 +183,7 @@ func (state *ShareRoutineState) Stop() {
 	state.stop() // current Stop body
 }
 
-func (state *ShareRoutineState) Restart(root env_core.Root) error {
+func (state *ShareRoutineState) Restart() error {
 	state.lifecycleMu.Lock()
 	defer state.lifecycleMu.Unlock()
 
@@ -166,22 +191,24 @@ func (state *ShareRoutineState) Restart(root env_core.Root) error {
 	defer state.setRestarting(false)
 
 	state.stop()
-	return state.start(root)
+	return state.start()
 }
 
-func (state *ShareRoutineState) start(root env_core.Root) error {
+func (state *ShareRoutineState) start() error {
 	// this is private because we don't hold lifecycleMu
 	state.mu.Lock()
 	defer state.mu.Unlock()
 
 	if state.currentRunAttempt > 0 {
 		return fmt.Errorf(
-			"cannot spawn new run while run %v is running",
-			state.currentRunAttempt,
+			"cannot spawn new run while share [%s] is running",
+			state.GetShareName(),
 		)
 	}
 
+	root := state.Root
 	currentRunAttempt := state.lastRunAttempt + 1
+
 	state.currentRunAttempt = currentRunAttempt
 	state.lastRunAttempt = currentRunAttempt
 	state.lastError = nil
@@ -222,7 +249,14 @@ func (state *ShareRoutineState) run(
 		}
 
 		cleanupMessage := messageProducer.NewError(err)
-		messageChannel <- cleanupMessage
+		select {
+		case messageChannel <- cleanupMessage:
+			break
+		default:
+			log.Printf("Failed to send cleanup message: %s", cleanupMessage)
+		}
+
+		// messageChannel <- cleanupMessage
 		log.Printf(fmt.Sprintf(
 			"share routine cleanup for %v (attempt %v):",
 			cleanupMessage, currentRunAttempt,
@@ -254,7 +288,9 @@ func (state *ShareRoutineState) run(
 		return
 	}
 
+	state.mu.Lock()
 	state.share = shr
+	state.mu.Unlock()
 
 	defer func() {
 		err := sdk.DeleteShare(root, shr)
