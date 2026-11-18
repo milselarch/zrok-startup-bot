@@ -7,16 +7,10 @@ import (
 	"log"
 	"time"
 
-	"github.com/joho/godotenv"
 	"github.com/openziti/zrok/v2/environment"
 )
 
 func main() {
-	err := godotenv.Load()
-	if err != nil {
-		log.Fatal("lastError loading .env file")
-	}
-
 	// var telegramBotSecret = os.Getenv("TELEGRAM_BOT_SECRET")
 	config := ConfigInit()
 	fmt.Println("Hello, World!")
