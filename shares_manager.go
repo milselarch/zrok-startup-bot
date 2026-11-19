@@ -57,7 +57,7 @@ func (manager *ShareStateManager) LookupFreeShareState(
 			"share with name [%s] not found", shareName,
 		))
 	}
-	if shareState.GetIsLifecycleLocked() {
+	if shareState.GetIsLifecycleLockHeld() {
 		prettyShareState := shareState.GetPrettyShareStatus()
 		// TODO: reply that we're locked, as well as share state
 		return nil, errors.New(fmt.Sprintf(

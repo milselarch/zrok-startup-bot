@@ -11,7 +11,7 @@ const (
 	AddCommandName     CommandName = "add"
 	ListCommandName    CommandName = "list"
 	StopCommandName    CommandName = "stop"
-	RestartCommandName CommandName = "reload"
+	RestartCommandName CommandName = "restart"
 )
 
 type ShareStateStatus string

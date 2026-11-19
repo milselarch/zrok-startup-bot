@@ -15,13 +15,22 @@ func main() {
 	config := ConfigInit()
 	fmt.Println("Hello, World!")
 	// load zrok root config info
-	root, err := environment.LoadRoot()
+	zrokRoot, err := environment.LoadRoot()
 	if err != nil {
 		log.Printf("Failed to load root environment")
 		panic(err)
 	}
+	if !zrokRoot.IsEnabled() {
+		log.Fatal("zrok environment is not enabled;")
+	}
 
-	sharesManager := CreateShareStateManager(root, config)
+	deleteSharesErr := DeleteAllShares(zrokRoot)
+	if deleteSharesErr != nil {
+		log.Fatal(deleteSharesErr)
+	}
+
+	log.Println("All pre-existing shares deleted")
+	sharesManager := CreateShareStateManager(zrokRoot, config)
 	botParams := InitTelegramBotParams{
 		APIToken:      config.TelegramBotSecret,
 		SharesManager: sharesManager,

@@ -62,7 +62,7 @@ func (state *ShareRoutineState) GetPrettyShareStatus() string {
 	return prettyShareStatus
 }
 
-func (state *ShareRoutineState) GetIsLifecycleLocked() bool {
+func (state *ShareRoutineState) GetIsLifecycleLockHeld() bool {
 	// stupid language doesn't have a way of checking if mutex is held,
 	// so we just acquire it and return true if acquisition succeeds
 	if state.lifecycleMu.TryLock() {
@@ -72,8 +72,7 @@ func (state *ShareRoutineState) GetIsLifecycleLocked() bool {
 	return true
 }
 
-// caller must hold state.mu
-func (state *ShareRoutineState) resolveShareTokenLocked() string {
+func (state *ShareRoutineState) ResolveShareTokenLocked() string {
 	if state.share == nil {
 		return ""
 	}
@@ -83,7 +82,7 @@ func (state *ShareRoutineState) resolveShareTokenLocked() string {
 func (state *ShareRoutineState) ResolveShareToken() string {
 	state.mu.Lock()
 	defer state.mu.Unlock()
-	return state.resolveShareTokenLocked()
+	return state.ResolveShareTokenLocked()
 }
 
 func InitShareState(
@@ -100,7 +99,10 @@ func InitShareState(
 func (state *ShareRoutineState) GetStateMessage() string {
 	state.mu.Lock()
 	defer state.mu.Unlock()
+	return state.ResolveShareTokenLocked()
+}
 
+func (state *ShareRoutineState) GetStateMessageLocked() string {
 	msg := fmt.Sprintf(`
 		Share '%s' [Run Attempt: %d]
 		State: %s
@@ -111,7 +113,8 @@ func (state *ShareRoutineState) GetStateMessage() string {
 		state.Config.UniqueName,
 		state.currentRunAttempt,
 		state.shareStateStatus,
-		state.ResolveShareToken(),
+		state.ResolveShareTokenLocked(),
+		// state.ResolveShareToken(),
 		state.Config.Target,
 		state.Config.Enabled,
 	)
@@ -123,12 +126,15 @@ func (state *ShareRoutineState) GetStateMessage() string {
 func (state *ShareRoutineState) GetMarkdownStateMessage() string {
 	state.mu.Lock()
 	defer state.mu.Unlock()
+	return state.GetMarkdownStateMessageLocked()
+}
 
+func (state *ShareRoutineState) GetMarkdownStateMessageLocked() string {
 	esc := func(v any) string {
 		return tgbotapi.EscapeText(tgbotapi.ModeMarkdownV2, fmt.Sprint(v))
 	}
 
-	token := state.ResolveShareToken()
+	token := state.ResolveShareTokenLocked()
 	tokenStr := "N/A"
 	if token != "" {
 		tokenStr = formatting.MarkdownEscapeMonospace(token)
@@ -240,6 +246,7 @@ func (state *ShareRoutineState) run(
 	defer state.wg.Done()
 	messageChannel := state.messages
 	messageProducer := RunAttemptMessageFactory{runAttempt: currentRunAttempt}
+	shareName := state.GetShareName()
 
 	doCleanUp := func(err error) bool {
 		state.mu.Lock()
@@ -248,7 +255,15 @@ func (state *ShareRoutineState) run(
 			return false
 		}
 
-		cleanupMessage := messageProducer.NewError(err)
+		var cleanupMessage ShareRoutineMessage
+		if err == nil {
+			cleanupMessage = messageProducer.NewSuccess(
+				fmt.Sprintf("Share [%s] has been stopped", shareName),
+			)
+		} else {
+			cleanupMessage = messageProducer.NewError(err)
+		}
+
 		select {
 		case messageChannel <- cleanupMessage:
 			break
@@ -347,25 +362,24 @@ func (state *ShareRoutineState) run(
 
 		c, err := conn.Accept()
 		if err != nil {
-			// Listener closed
-			if errors.Is(err, net.ErrClosed) {
-				select {
-				case <-ctx.Done():
-					// cleanup if we're being told to shut down anyway
-					// after receiving connection data
-					doCleanUp(nil)
-				default:
-					log.Printf("listener closed for %s", state.Config.UniqueName)
-				}
+			// ctx.Err() will return context.Canceled if a context cancel was requested
+			cancelRequested := ctx.Err() != nil
+			if cancelRequested {
+				// run cleanup without reporting errors,
+				// since routine cancellation was requested by the user
+				doCleanUp(nil)
 				return
 			}
-			// network error: back off briefly and continue
+			if errors.Is(err, net.ErrClosed) {
+				log.Printf("listener closed for %s", state.Config.UniqueName)
+				doCleanUp(err)
+				return
+			}
 			if ne, ok := errors.AsType[net.Error](err); ok && ne.Temporary() {
 				log.Printf("temporary accept error: %v", err)
 				time.Sleep(200 * time.Millisecond)
 				continue
 			}
-			// stop run otherwise
 			doCleanUp(err)
 			return
 		}
