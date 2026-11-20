@@ -7,6 +7,7 @@ import (
 	"os"
 	"strings"
 
+	"github.com/milselarch/zrok-startup-bot/pkg/config"
 	"github.com/milselarch/zrok-startup-bot/pkg/constants"
 	"github.com/milselarch/zrok-startup-bot/zrok_validators"
 	"github.com/openziti/zrok/v2/sdk/golang/sdk"
@@ -64,18 +65,12 @@ func (c ManagedShareRequestConfig) toShareRequest() (*sdk.ShareRequest, error) {
 }
 
 type EditableConfig struct {
-	Version           string                      `yaml:"version"`
-	ShareRequests     []ManagedShareRequestConfig `yaml:"share_requests"`
-	ChatWhitelist     []int64                     `yaml:"chat_whitelist"`
-	TelegramBotSecret string                      `yaml:"telegram_bot_secret"`
-}
-
-func GenerateNewConfig() EditableConfig {
-	return EditableConfig{
-		Version:       constants.CurrentVersion,
-		ShareRequests: []ManagedShareRequestConfig{},
-		ChatWhitelist: []int64{},
-	}
+	Version                     string                      `yaml:"version"`
+	ShareRequests               []ManagedShareRequestConfig `yaml:"share_requests"`
+	ChatWhitelist               []int64                     `yaml:"chat_whitelist"`
+	TelegramBotSecret           string                      `yaml:"telegram_bot_secret"`
+	DisableShareTokenEncryption bool                        `yaml:"disable_share_token_encryption"`
+	ShareTokenEncryptionKey     string                      `yaml:"share_token_encryption_key"`
 }
 
 func ConfigInit() EditableConfig {
@@ -84,7 +79,7 @@ func ConfigInit() EditableConfig {
 		if errors.Is(err, os.ErrNotExist) {
 			// config file does not exist (not initialized)
 			log.Println(constants.ConfigPath + " does not exist")
-			defaultConfig := GenerateNewConfig()
+			defaultConfig := config.GenerateNewConfig()
 			configFile, err = yaml.Marshal(defaultConfig)
 			log.Printf("created default at %s", constants.ConfigPath)
 			err = os.WriteFile(constants.ConfigPath, configFile, 0644)
@@ -96,11 +91,11 @@ func ConfigInit() EditableConfig {
 			log.Panic(err)
 		}
 	}
-	var config EditableConfig
-	if err := yaml.Unmarshal(configFile, &config); err != nil {
+	var _config EditableConfig
+	if err := yaml.Unmarshal(configFile, &_config); err != nil {
 		log.Fatal(err)
 	}
-	for i, shareRequestConfig := range config.ShareRequests {
+	for i, shareRequestConfig := range _config.ShareRequests {
 		if validateErr := shareRequestConfig.ValidateConfig(); validateErr != nil {
 			log.Println(fmt.Errorf("share request at index %d failed validation", i))
 			log.Panicf(validateErr.Error())
@@ -112,5 +107,5 @@ func ConfigInit() EditableConfig {
 			)
 		}
 	}
-	return config
+	return _config
 }

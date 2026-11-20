@@ -341,12 +341,10 @@ func (state *ShareRoutineState) run(
 		}
 	}(conn)
 
-	messageChannel <- messageProducer.NewSuccess(fmt.Sprintf(
-		"routine started (attempt %v)", currentRunAttempt,
-	))
+	messageChannel <- messageProducer.NewSuccess("routine started")
 	log.Printf(
-		"share routine started for %s (attempt %v)",
-		state.Config.UniqueName, currentRunAttempt,
+		"share routine started for share [%s]",
+		state.Config.UniqueName,
 	)
 
 	for {

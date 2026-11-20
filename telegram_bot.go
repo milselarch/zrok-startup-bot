@@ -141,10 +141,20 @@ func (b *TelegramBot) handleRestart(msg *tgbotapi.Message) error {
 	if err != nil {
 		return b.replyTo(msg, err.Error())
 	}
-	if shareState.shareStateStatus == zrok_validators.RunningStatus {
+	if shareState.shareStateStatus != zrok_validators.RunningStatus {
 		return b.replyTo(msg, fmt.Sprintf(
-			"Share [%s] is already running", shareName,
+			"Share [%s] is not currently running (state is %s)",
+			shareName, shareState.shareStateStatus,
 		))
+	}
+
+	replyErr := b.replyTo(msg, fmt.Sprintf(
+		"Restart request initiated for share [%s]",
+		shareName,
+	))
+	if replyErr != nil {
+		_ = fmt.Sprintf("Message reply failed: %s", replyErr.Error())
+		return replyErr
 	}
 
 	err = shareState.Restart()
@@ -153,10 +163,7 @@ func (b *TelegramBot) handleRestart(msg *tgbotapi.Message) error {
 			"Error restarting share [%s] - %s", shareName, err.Error(),
 		))
 	}
-	return b.replyTo(msg, fmt.Sprintf(
-		"Restart request initiated for share [%s]",
-		shareName,
-	))
+	return nil
 }
 
 func (b *TelegramBot) handleEcho(msg *tgbotapi.Message) error {

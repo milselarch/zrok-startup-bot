@@ -5,12 +5,29 @@ package main
 import (
 	"fmt"
 	"log"
+	"os"
 	"time"
 
 	"github.com/openziti/zrok/v2/environment"
 )
 
+const defaultZrokBinary = "zrok2"
+
+const cliUsage = `Usage:
+  zrok-startup-bot                              run the telegram bot
+  zrok-startup-bot -access-private <BLOB>       decrypt <BLOB> and run "zrok2 access private <TOKEN>"
+  zrok-startup-bot -decrypt <BLOB>              decrypt <BLOB> and print the share token
+  zrok-startup-bot -encrypt <SHARE_TOKEN>       encrypt a share token for pasting into Telegram
+
+The key is derived from telegram_bot_secret in config.yml, so blobs are only
+readable on a host that can read that file.`
+
 func main() {
+	// CLI helpers (decrypt / zrok2 access) exit before the bot machinery starts.
+	if handled, exitCode := RunCLI(os.Args[1:], os.Stdout, os.Stderr); handled {
+		os.Exit(exitCode)
+	}
+
 	// var telegramBotSecret = os.Getenv("TELEGRAM_BOT_SECRET")
 	config := ConfigInit()
 	fmt.Println("Hello, World!")

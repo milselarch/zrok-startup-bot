@@ -47,7 +47,7 @@ func listCmd() *cobra.Command {
 		Use:   "list",
 		Short: "List all share requests",
 		Run: func(cmd *cobra.Command, args []string) {
-			config := ConfigInit()
+			config := InitializeConfig()
 			if len(config.ShareRequests) == 0 {
 				fmt.Println("No share requests configured.")
 				return
@@ -70,7 +70,7 @@ func showCmd() *cobra.Command {
 		Use:   "show",
 		Short: "Show details of a single share request",
 		Run: func(cmd *cobra.Command, args []string) {
-			config := ConfigInit()
+			config := InitializeConfig()
 			idx := findShareIndex(config, name)
 			if idx == -1 {
 				log.Fatalf("no share request named %q found", name)
@@ -92,7 +92,7 @@ func addCmd() *cobra.Command {
 		Use:   "add",
 		Short: "Add a new share request",
 		Run: func(cmd *cobra.Command, args []string) {
-			config := ConfigInit()
+			config := InitializeConfig()
 			if idx := findShareIndex(config, name); idx != -1 {
 				log.Fatalf("a share request named %q already exists", name)
 			}
@@ -128,7 +128,7 @@ func removeCmd() *cobra.Command {
 		Use:   "remove",
 		Short: "Remove a share request",
 		Run: func(cmd *cobra.Command, args []string) {
-			config := ConfigInit()
+			config := InitializeConfig()
 			idx := findShareIndex(config, name)
 			if idx == -1 {
 				log.Fatalf("no share request named %q found", name)
@@ -155,7 +155,7 @@ func toggleCmd(use string, enabled bool) *cobra.Command {
 		Use:   use,
 		Short: fmt.Sprintf("%s a share request", use),
 		Run: func(cmd *cobra.Command, args []string) {
-			config := ConfigInit()
+			config := InitializeConfig()
 			idx := findShareIndex(config, name)
 			if idx == -1 {
 				log.Fatalf("no share request named %q found", name)

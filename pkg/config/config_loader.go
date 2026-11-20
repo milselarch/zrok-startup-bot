@@ -2,6 +2,7 @@ package config
 
 import (
 	"errors"
+	"fmt"
 	"log"
 	"os"
 	"strings"
@@ -44,7 +45,21 @@ func GenerateNewConfig() EditableConfig {
 	}
 }
 
-func ConfigInit() EditableConfig {
+// LoadTelegramBotSecret reads just the bot secret from the config file so the
+// CLI helpers work even when unrelated share requests in the file are invalid.
+func LoadTelegramBotSecret() (string, error) {
+	configFile, err := os.ReadFile(constants.ConfigPath)
+	if err != nil {
+		return "", fmt.Errorf("read %s: %w", constants.ConfigPath, err)
+	}
+	var config EditableConfig
+	if err := yaml.Unmarshal(configFile, &config); err != nil {
+		return "", fmt.Errorf("parse %s: %w", constants.ConfigPath, err)
+	}
+	return strings.TrimSpace(config.TelegramBotSecret), nil
+}
+
+func InitializeConfig() EditableConfig {
 	configFile, err := os.ReadFile(constants.ConfigPath)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
