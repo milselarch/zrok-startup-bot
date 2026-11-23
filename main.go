@@ -14,10 +14,10 @@ import (
 const defaultZrokBinary = "zrok2"
 
 const cliUsage = `Usage:
-  zrok-startup-bot                              run the telegram bot
-  zrok-startup-bot -access-private <BLOB>       decrypt <BLOB> and run "zrok2 access private <TOKEN>"
-  zrok-startup-bot -decrypt <BLOB>              decrypt <BLOB> and print the share token
-  zrok-startup-bot -encrypt <SHARE_TOKEN>       encrypt a share token for pasting into Telegram
+  zrok-startup-bot run                                      run the telegram bot
+  zrok-startup-bot -access-private <ENCRYPTED_SHARE_TOKEN>	decrypt <BLOB> and run "zrok2 access private <TOKEN>"
+  zrok-startup-bot -encrypt <ENCRYPTED_SHARE_TOKEN>         encrypt a share token for pasting into Telegram
+  zrok-startup-bot -decrypt <BLOB>              			decrypt <BLOB> and print the share token
 
 The key is derived from telegram_bot_secret in config.yml, so blobs are only
 readable on a host that can read that file.`

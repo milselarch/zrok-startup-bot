@@ -20,14 +20,28 @@ func RunCLI(args []string, stdout, stderr io.Writer) (handled bool, exitCode int
 		return false, 0
 	}
 
+	// "run" is the only path that starts the bot: hand control back to main.
+	if args[0] == "run" {
+		if len(args) > 1 {
+			_, _ = fmt.Fprintf(
+				stderr, "unexpected arguments after \"run\": %v\n\n%s\n", args[1:], cliUsage,
+			)
+			return true, 2
+		}
+		return false, 0
+	}
+
 	flags := flag.NewFlagSet("zrok-startup-bot", flag.ContinueOnError)
 	flags.SetOutput(stderr)
-	accessPrivate := flags.String(
+	accessPrivateArgValue := flags.String(
 		"access-private", "",
-		"decrypt <BLOB> and run 'zrok2 access private <TOKEN>'",
+		"decrypt <ENCRYPTED_SHARE_TOKEN> and run 'zrok2 access private <TOKEN>'",
 	)
-	decryptOnly := flags.String("decrypt", "", "decrypt <BLOB> and print the share token")
-	encryptOnly := flags.String("encrypt", "", "encrypt a share token for Telegram")
+	decryptOnlyArgValue := flags.String(
+		"decrypt", "",
+		"decrypt <ENCRYPTED_SHARE_TOKEN> and print the share token",
+	)
+	encryptOnlyArgValue := flags.String("encrypt", "", "encrypt a share token for Telegram")
 	zrokBinary := flags.String(
 		"zrok-bin", defaultZrokBinary, "zrok binary used by -access-private",
 	)
@@ -45,7 +59,7 @@ func RunCLI(args []string, stdout, stderr io.Writer) (handled bool, exitCode int
 		_, _ = fmt.Fprintf(stderr, "unexpected arguments: %v\n\n%s\n", flags.Args(), cliUsage)
 		return true, 2
 	}
-	if *accessPrivate == "" && *decryptOnly == "" && *encryptOnly == "" {
+	if *accessPrivateArgValue == "" && *decryptOnlyArgValue == "" && *encryptOnlyArgValue == "" {
 		_, _ = fmt.Fprintln(stderr, cliUsage)
 		return true, 2
 	}
@@ -61,8 +75,9 @@ func RunCLI(args []string, stdout, stderr io.Writer) (handled bool, exitCode int
 		return true, 1
 	}
 
-	if *encryptOnly != "" {
-		encryptedToken, err := tokenCipher.Encrypt(*encryptOnly)
+	if *encryptOnlyArgValue != "" {
+		// handle encrypt subcommand
+		encryptedToken, err := tokenCipher.Encrypt(*encryptOnlyArgValue)
 		if err != nil {
 			fmt.Fprintf(stderr, "error: %v\n", err)
 			return true, 1
@@ -71,21 +86,32 @@ func RunCLI(args []string, stdout, stderr io.Writer) (handled bool, exitCode int
 		return true, 0
 	}
 
-	blob := *accessPrivate
-	if blob == "" {
-		blob = *decryptOnly
+	if *decryptOnlyArgValue != "" {
+		// handle decrypt subcommand
+
+		encryptedShareToken := *decryptOnlyArgValue
+		shareToken, decryptErr := tokenCipher.Decrypt(encryptedShareToken)
+		if decryptErr != nil {
+			// handle decrypt subcommand
+			fmt.Fprintf(stderr, "error: %v\n", decryptErr)
+			return true, 1
+		}
+		fmt.Fprintln(stdout, shareToken)
 	}
-	shareToken, decryptErr := tokenCipher.Decrypt(blob)
+
+	// try to get encrypted share token from -access-private
+	encryptedShareToken := *accessPrivateArgValue
+	shareToken, decryptErr := tokenCipher.Decrypt(encryptedShareToken)
 	if decryptErr != nil {
+		// handle decrypt subcommand
 		fmt.Fprintf(stderr, "error: %v\n", decryptErr)
 		return true, 1
 	}
 
-	if *accessPrivate == "" {
-		fmt.Fprintln(stdout, shareToken)
+	if *accessPrivateArgValue == "" {
+		fmt.Errorf("no encrypted share token provided")
 		return true, 0
 	}
-
 	if runErr := runZrokAccessPrivate(*zrokBinary, shareToken, stdout, stderr); runErr != nil {
 		fmt.Fprintf(stderr, "error running %s access private: %v\n", *zrokBinary, runErr)
 		return true, 1
