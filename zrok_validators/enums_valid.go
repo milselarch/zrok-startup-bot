@@ -135,6 +135,8 @@ func IsValidCLISubCommandName(value string) bool {
 		return true
 	case "encrypt":
 		return true
+	case "init":
+		return true
 	case "run":
 		return true
 	default:
@@ -148,6 +150,7 @@ func ValidCLISubCommandNames() []string {
 		"access-private",
 		"decrypt",
 		"encrypt",
+		"init",
 		"run",
 	}
 }
