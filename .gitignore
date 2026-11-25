@@ -31,7 +31,10 @@ go.work.sum
 .idea/
 .vscode/
 
-# all yaml files (with exceptions)
+# built executable
+zrok-startup-bot
+
+# all YAML files (with exceptions)
 *.yml
 !*.example.yml
 !.github/**

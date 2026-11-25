@@ -1,12 +1,187 @@
 # zrok startup bot
 
-Telegram bot to manage zrok shares.  
-Note that I am explicitly NOT adding support to add or remove 
-shares from within the bot (too dangerous to expose out on telegram,
-even with a chat whitelist)
+A Telegram bot that owns a set of [zrok](https://zrok.io) shares and lets you
+view, start, stop, restart them via chat commands.
+
+Shares are created in-process directly through the zrok Go SDK,
+so the bot is a single long-running process that holds the share
+listeners open and proxies traffic to local targets configured.
+
+Adding or removing shares from Telegram is explicitly not supported - 
+I consider it too dangerous to expose out on telegram, 
+even when using a chat whitelist.
+
+---
+
+## Requirements
+
+| requirement | purpose |
+| --- | --- |
+| Go **1.26+** (dev only)| the module declares `go 1.26` |
+| A **zrok v2 environment** that is already enabled | `environment.LoadRoot()` + `root.IsEnabled()` is checked before anything starts |
+| `zrok2` on `PATH` | only needed for `access-private` (it shells out to `zrok2 access private`) |
+| A Telegram bot token | from [@BotFather](https://t.me/BotFather) |
+| Your Telegram **user ID** | goes into `chat_whitelist`, otherwise the bot ignores you |
+
+A zrok2 environment needs to be initialized, if it hasn't already been done so:
+```bash 
+zrok2 enable <YOUR_ENABLE_TOKEN> 
+zrok2 status # should say enabled```
+```
+
+### Quickstart
+
+1. build executable (or use go run . instead of ./zrok-startup-bot below)
+   `go build -o zrok-startup-bot .`
+2. create config.yml interactively
+   `./zrok-startup-bot init`
+3. edit `config.yml` and add at least one share request (see below)
+4. run the bot - `./zrok-startup-bot run`
+
+`run` must be started **from the directory that contains `config.yml`** — the
+path is the hardcoded relative `config.yml`, there is no `--config` flag.
+
+If `config.yml` is missing, `run` silently writes a default one (empty share
+list, empty whitelist) and then starts with nothing to manage.
+
+### ⚠️ warning: existing shares (for current env) are deleted on startup
+
+Every `run` begins by calling `DeleteAllShares` against the zrok environment:
+**all shares registered on that environment are wiped** before the configured
+ones are recreated. That is intentional (stale shares from a crashed run would
+otherwise accumulate and eventually breech zrok's share limit), but doing this 
+also means that you probably don't want 
+to have other manually-managed zrok shares running in the same environment.
+
+---
+
+## minimal working `config.yml`
+
+`init` produces a config with no shares, details (shares, explicit encryption key) 
+can be filled up by hand afterward like as follows: 
+
+```yaml
+yaml version: 0.1.0 
+telegram_bot_secret: "123456789:AAE...your-botfather-token"
+chat_whitelist:
+  123456789 # your Telegram user id 
+share_requests:
+  - unique_name: ssh-box 
+    backend_mode: tcpTunnel 
+    share_mode: private 
+    target: localhost:22 
+    enabled: true
+  - unique_name: webthing
+    backend_mode: proxy 
+    share_mode: public 
+    target: http://localhost:8080 
+    enabled: true
+  ```
+
+### Field reference
+
+| Field | Notes |
+| --- | --- |
+| `version` | current zrok startup bot version|
+| `telegram_bot_secret` | required; bot token from @BotFather |
+| `chat_whitelist` | list of Telegram user IDs allowed to issue commands|
+| `share_requests[].unique_name` | share name; also the argument to `/start`, `/stop`, `/restart`. Must be unique and non-empty |
+| `share_requests[].backend_mode` | only `web`, `tcpTunnel`, `udpTunnel` have been tested this far,| 
+| `share_requests[].share_mode` | `public`, `private` |
+| `share_requests[].target` | endpoint to route traffic to|
+| `share_requests[].run_on_start` | whether the share request is run upon the bot starting up|
+| `share_token_encryption_key` | optional; key used to encrypt tokens shown in chat <br/> if not specified the `telegram_bot_secret` is used instead |
+| `disable_share_token_encryption` | optional; defaults is for encryption to be enabled |
+
+Config is validated at load time and the program will quit given an invalid entry 
+(e.g. invalid enum, malformed target, empty `unique_name`).
+
+Target validation rules:
+
+| Mode | Target must look like |
+| --- | --- |
+| `tcpTunnel`, `udpTunnel` | `host:port` with a valid port (e.g. `localhost:22`) |
+| `proxy`, `web` | `http://` or `https://` URL (e.g. `http://localhost:8080`) |
+| `drive` | an existing local directory |
+| `caddy` | an existing local file, or an http(s) URL |
+| `socks` | unused |
+
+---
+
+## Bot commands
+
+| Command | What it does |
+| --- | --- |
+| `/help` | list registered commands |
+| `/list` | info and status of current shares: state, run attempt, share token, target |
+| `/start <share_name>` | start a configured share |
+| `/stop <share_name>` | stop a running share |
+| `/restart <share_name>` | stop then start a share |
+| `/chat_details` | prints your chat ID (handy for filling `chat_whitelist`) |
+| `/echo <text>` | sanity check that the bot is alive |
+
+Command handling checks `update.Message.From.ID` against `chat_whitelist`, so
+**DM the bot from a whitelisted account**. messages from 
+unauthorized chat IDs will receive a `Unauthorized bot user.` reply 
+from the bot. Status/message broadcasts are sent to every entry in
+`chat_whitelist`
+
+---
+
+## Sharing a private share token
+
+Private share tokens are encrypted by default for security reasons - 
+Defaults to `telegram_bot_secret`, but a separate share token encryption 
+key can be provided via `ShareTokenEncryptionKey` in `config.yml` instead.
+
+The intended workflow is:
+
+1. `/list` shows an `Encrypted Share Token: <blob>`.
+2. Recipient pastes the encrypted share token into a terminal on a trusted host.
+3. `zrok-startup-bot <subcommand>` decrypts it and, for `access-private`, execs
+   `zrok2 access private <TOKEN>` in the foreground so you get an access
+   session locally.
+
+---
+
+### code generation
+
+```bash
+go generate ./... # regenerates zrok_validators/enums_valid.go``` 
+```
+
+CI fails if `go generate ./...` produces a diff, so regenerate and commit.
+
+### static mutex-deadlock check
+
+The concurrency in `share_routine_state.go` is checked by a small analyzer:
+
+```bash 
+go test ./tools/lockcheck/ 
+go run ./tools/lockcheck/cmd/lockcheck ./...
+```
+
+---
+
+## License
+
+See [LICENSE](LICENSE).
 
 ## TODO:
-1. command to get chat ID
-2. only reply to allowed chat IDs
+1. option to disable share cleanup on startup
+2. graceful exit + do auto cleanup on graceful exit
+3. get the `enabled` flag to actually do something lol
+4. test that the init command works
+5. cli helper for generating explicit share encryption token
+
+## DONE:
+1. command to start share
+2. command to stop share
 3. command to list shares
-4. command to restart share
+4. command to get chat ID (`chat_details`)
+5. command to list shares
+6. only reply to whitelisted chat IDs
+7. command to restart share
+8. test that HTTP traffic works
+9. encrypted share token sharing
+10. build CLI to connect with encrypted tokens
