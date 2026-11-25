@@ -38,3 +38,6 @@ jobs:
 
       - name: Test lockcheck analyzer
         run: go test ./tools/lockcheck/
+
+      - name: Run lockcheck on main project code
+        run: go run ./tools/lockcheck/cmd/lockcheck . ./pkg/...
