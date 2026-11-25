@@ -28,16 +28,16 @@ type ShareTokenCipher struct {
 	aead cipher.AEAD
 }
 
-func NewShareTokenCipher(botToken string) (*ShareTokenCipher, error) {
-	botToken = strings.TrimSpace(botToken)
-	if botToken == "" {
+func NewShareTokenCipher(shareEncryptionKey string) (*ShareTokenCipher, error) {
+	shareEncryptionKey = strings.TrimSpace(shareEncryptionKey)
+	if shareEncryptionKey == "" {
 		return nil, errors.New(
-			"telegram bot token is empty; cannot derive a share token encryption key",
+			"share encryption key is empty; cannot derive a cipher",
 		)
 	}
 
 	// HMAC-SHA256 used as a KDF: keyed with the bot token to derive the AES key.
-	mac := hmac.New(sha256.New, []byte(botToken))
+	mac := hmac.New(sha256.New, []byte(shareEncryptionKey))
 	mac.Write([]byte(shareTokenCipherKeyInfo))
 	key := mac.Sum(nil)
 

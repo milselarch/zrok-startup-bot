@@ -12,6 +12,7 @@ import (
 
 	tgbotapi "github.com/go-telegram-bot-api/telegram-bot-api/v5"
 	"github.com/lithammer/dedent"
+	"github.com/milselarch/zrok-startup-bot/pkg/config"
 	"github.com/milselarch/zrok-startup-bot/tools/formatting"
 	"github.com/milselarch/zrok-startup-bot/zrok_validators"
 	"github.com/openziti/sdk-golang/ziti/edge"
@@ -38,7 +39,7 @@ type ShareRoutineState struct {
 	// messages sent out by the share routine
 	messages chan ShareRoutineMessage
 	share    *sdk.Share
-	Config   ManagedShareRequestConfig
+	Config   config.ManagedShareRequestConfig
 	// context to debounce requests for the current run to stop
 	cancelRun context.CancelFunc
 	// run attempt of the currently running share, 0 if not running
@@ -72,6 +73,12 @@ func (state *ShareRoutineState) GetIsLifecycleLockHeld() bool {
 	return true
 }
 
+func (state *ShareRoutineState) ApplyConditionalEncryption(
+	plaintext string,
+) (string, error) {
+	return state.Config.ApplyConditionalEncryption(plaintext)
+}
+
 func (state *ShareRoutineState) ResolveShareTokenLocked() string {
 	if state.share == nil {
 		return ""
@@ -86,13 +93,13 @@ func (state *ShareRoutineState) ResolveShareToken() string {
 }
 
 func InitShareState(
-	config ManagedShareRequestConfig, root env_core.Root,
+	_config config.ManagedShareRequestConfig, root env_core.Root,
 ) ShareRoutineState {
 	return ShareRoutineState{
 		Root:             root,
 		shareStateStatus: zrok_validators.NotRunningStatus,
 		messages:         make(chan ShareRoutineMessage, 32),
-		Config:           config,
+		Config:           _config,
 	}
 }
 
@@ -135,9 +142,24 @@ func (state *ShareRoutineState) GetMarkdownStateMessageLocked() string {
 	}
 
 	token := state.ResolveShareTokenLocked()
+	conditionallyEncryptedToken, encryptErr := state.ApplyConditionalEncryption(token)
+	fmt.Println(fmt.Sprintf(
+		"conditionallyEncryptedToken %s token %s err %s",
+		conditionallyEncryptedToken, token, encryptErr,
+	))
+
+	tokenEncrypted := conditionallyEncryptedToken != token
+	if encryptErr != nil {
+		fmt.Println("Failed to encrypt: " + encryptErr.Error())
+	}
+
+	shareTokenLabel := "Share Token: "
+	if tokenEncrypted {
+		shareTokenLabel = "Encrypted Share Token: "
+	}
 	tokenStr := "N/A"
-	if token != "" {
-		tokenStr = formatting.MarkdownEscapeMonospace(token)
+	if (conditionallyEncryptedToken != "") && (encryptErr == nil) {
+		tokenStr = formatting.MarkdownEscapeMonospace(conditionallyEncryptedToken)
 	}
 
 	lines := []string{
@@ -149,7 +171,7 @@ func (state *ShareRoutineState) GetMarkdownStateMessageLocked() string {
 			esc(state.currentRunAttempt),
 		),
 		"State: " + esc(state.shareStateStatus),
-		"Share Token: " + tokenStr,
+		shareTokenLabel + tokenStr,
 		"Target: " + esc(state.Config.Target),
 		"Enabled: " + esc(state.Config.Enabled),
 	}
@@ -288,7 +310,7 @@ func (state *ShareRoutineState) run(
 		return true
 	}
 
-	shareConfig, validateErr := state.Config.toShareRequest()
+	shareConfig, validateErr := state.Config.ToShareRequest()
 	if validateErr != nil {
 		doCleanUp(validateErr)
 		return

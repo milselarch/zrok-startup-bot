@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/milselarch/zrok-startup-bot/pkg/config"
 	"github.com/openziti/zrok/v2/environment/env_core"
 )
 
@@ -23,7 +24,7 @@ type ShareStateManager struct {
 	// zrok root config info
 	Root    env_core.Root
 	Shares  map[string]*ShareRoutineState
-	Configs map[string]ManagedShareRequestConfig
+	Configs map[string]config.ManagedShareRequestConfig
 	stopped bool
 }
 
@@ -69,13 +70,13 @@ func (manager *ShareStateManager) LookupFreeShareState(
 }
 
 func CreateShareStateManager(
-	root env_core.Root, config EditableConfig,
+	root env_core.Root, _config config.EditableConfig,
 ) *ShareStateManager {
 	stateManager := ShareStateManager{
 		Shares:  make(map[string]*ShareRoutineState),
-		Configs: make(map[string]ManagedShareRequestConfig),
+		Configs: make(map[string]config.ManagedShareRequestConfig),
 	}
-	shareRequests := config.ShareRequests
+	shareRequests := _config.ShareRequests
 
 	for _, shareRequest := range shareRequests {
 		name := shareRequest.UniqueName

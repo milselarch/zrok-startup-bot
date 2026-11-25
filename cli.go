@@ -4,27 +4,30 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"log"
 	"os"
 	"os/exec"
-	"time"
 
 	"github.com/milselarch/zrok-startup-bot/pkg/config"
+	"github.com/milselarch/zrok-startup-bot/pkg/constants"
 	"github.com/milselarch/zrok-startup-bot/tools"
-	"github.com/milselarch/zrok-startup-bot/zrok_validators"
-	"github.com/openziti/zrok/v2/environment"
 )
 
 const defaultZrokBinary = "zrok2"
 
 const cliUsage = `Usage:
   zrok-startup-bot run                                      run the telegram bot
-  zrok-startup-bot -access-private <ENCRYPTED_SHARE_TOKEN>	decrypt <BLOB> and run "zrok2 access private <TOKEN>"
+  zrok-startup-bot init [--dry-run]                         interactively create a new config file
+  zrok-startup-bot -access-private <ENCRYPTED_SHARE_TOKEN>  decrypt <BLOB> and run "zrok2 access private <TOKEN>"
   zrok-startup-bot -encrypt <ENCRYPTED_SHARE_TOKEN>         encrypt a share token for pasting into Telegram
-  zrok-startup-bot -decrypt <BLOB>              			decrypt <BLOB> and print the share token
+  zrok-startup-bot -decrypt <BLOB>                          decrypt <BLOB> and print the share token
 
 The key is derived from telegram_bot_secret in config.yml, so blobs are only
-readable on a host that can read that file.`
+readable on a host that can read that file.
+
+init flags:
+  --dry-run   print the generated config instead of writing it
+  --force     overwrite an existing config file
+  --output    config file path (default: config.yml)`
 
 type CLIContext struct {
 	subCommand CLISubCommandName
@@ -36,6 +39,7 @@ type CLIContext struct {
 func (context CLIContext) parseFlags(flags *flag.FlagSet) error {
 	flags.Usage = func() {
 		_, _ = fmt.Fprintln(context.stderr, cliUsage)
+		_, _ = fmt.Fprintln(context.stdout)
 	}
 	parseErr := flags.Parse(context.args)
 	return parseErr
@@ -43,6 +47,20 @@ func (context CLIContext) parseFlags(flags *flag.FlagSet) error {
 
 func SpawnFlagsSet() *flag.FlagSet {
 	return flag.NewFlagSet("zrok-startup-bot", flag.ContinueOnError)
+}
+
+// parseSubCommandFlags is parseFlags for subcommands, which need the leading
+// subcommand name stripped before the flags are parsed.
+func (context CLIContext) parseSubCommandFlags(flags *flag.FlagSet) error {
+	flags.Usage = func() {
+		_, _ = fmt.Fprintln(context.stderr, cliUsage)
+		_, _ = fmt.Fprintln(context.stdout)
+	}
+	args := context.args
+	if len(args) > 0 && args[0] == string(context.subCommand) {
+		args = args[1:]
+	}
+	return flags.Parse(args)
 }
 
 // runZrokAccessPrivate execs zrok in the foreground so its logs and access
@@ -53,58 +71,6 @@ func runZrokAccessPrivate(binary, shareToken string, stdout, stderr io.Writer) e
 	cmd.Stdout = stdout
 	cmd.Stderr = stderr
 	return cmd.Run()
-}
-
-func RunSharesManager(ctx CLIContext) bool {
-	// var telegramBotSecret = os.Getenv("TELEGRAM_BOT_SECRET")
-	_config := ConfigInit()
-	flags := SpawnFlagsSet()
-	if flags.NArg() > 0 {
-		_, _ = fmt.Fprintf(
-			ctx.stderr, "unexpected arguments: %v\n\n%s\n",
-			flags.Args(), cliUsage,
-		)
-		return false
-	}
-
-	fmt.Println("Hello, World!")
-	// load zrok root config info
-	zrokRoot, err := environment.LoadRoot()
-	if err != nil {
-		log.Printf("Failed to load root environment")
-		panic(err)
-	}
-	if !zrokRoot.IsEnabled() {
-		log.Fatal("zrok environment is not enabled;")
-	}
-
-	deleteSharesErr := DeleteAllShares(zrokRoot)
-	if deleteSharesErr != nil {
-		log.Fatal(deleteSharesErr)
-	}
-
-	log.Println("All pre-existing shares deleted")
-	sharesManager := CreateShareStateManager(zrokRoot, _config)
-	botParams := InitTelegramBotParams{
-		APIToken:      _config.TelegramBotSecret,
-		SharesManager: sharesManager,
-		Debug:         true,
-		ChatWhitelist: _config.ChatWhitelist,
-	}
-	bot, err := NewTelegramBot(botParams)
-	if err != nil {
-		log.Printf("Failed to start Telegram bot")
-		log.Panic(err)
-	}
-
-	// sharesManager := CreateShareStateManager(root, config)
-	go bot.run()
-
-	// Accept zrok-side TCP sessions and proxy to local SSH.
-	for {
-		time.Sleep(1 * time.Second)
-	}
-	return true
 }
 
 func loadTokenCipher() (*tools.ShareTokenCipher, error) {
@@ -177,6 +143,7 @@ func RunEncryptShareToken(ctx CLIContext) bool {
 			ctx.stderr, "Share token to encrypt not provided",
 		)
 		_, _ = fmt.Fprintf(ctx.stderr, cliUsage)
+		_, _ = fmt.Fprintln(ctx.stdout)
 		return false
 	}
 
@@ -200,6 +167,7 @@ func RunDecryptShareToken(ctx CLIContext) bool {
 			ctx.stderr, "encrypted share token not provided",
 		)
 		_, _ = fmt.Fprintf(ctx.stderr, cliUsage)
+		_, _ = fmt.Fprintln(ctx.stdout)
 		return false
 	}
 
@@ -220,44 +188,42 @@ func RunDecryptShareToken(ctx CLIContext) bool {
 	return true
 }
 
-// RunCLI handles the non-bot entry points. handled reports whether the caller
-// should exit immediately with the returned status code (i.e. CLI flags were
-// supplied).
-func RunCLI(args []string, stdout, stderr io.Writer) (handled bool, exitCode int) {
-	rawSubCommand, hasSubCommand := tools.At(args, 0)
-	if !hasSubCommand {
-		// no arguments supplied, just show the help usage guide
-		_, _ = fmt.Fprintf(stdout, cliUsage)
-		return true, 0
+// RunInitConfig interactively creates a new config file, or prints it when
+// --dry-run is supplied.
+func RunInitConfig(ctx CLIContext) bool {
+	flags := SpawnFlagsSet()
+	dryRun := flags.Bool(
+		"dry-run", false,
+		"print the generated config instead of writing it",
+	)
+	force := flags.Bool(
+		"force", false, "overwrite the config file if it already exists",
+	)
+	outputPath := flags.String(
+		"output", constants.ConfigPath, "path of the config file to write",
+	)
+	if parseErr := ctx.parseSubCommandFlags(flags); parseErr != nil {
+		return false
+	}
+	if flags.NArg() > 0 {
+		_, _ = fmt.Fprintf(
+			ctx.stderr, "unexpected arguments: %v\n\n%s\n",
+			flags.Args(), cliUsage,
+		)
+		_, _ = fmt.Fprintln(ctx.stdout)
+		return false
 	}
 
-	if !zrok_validators.IsValidCLISubCommandName(rawSubCommand) {
-		_, _ = fmt.Fprintf(stderr, "Unknown subcommand [%s]", rawSubCommand)
-		_, _ = fmt.Fprintf(stderr, cliUsage)
-		return false, 2
+	wizardErr := config.RunInitWizard(config.InitWizardOptions{
+		In:         os.Stdin,
+		Out:        ctx.stdout,
+		DryRun:     *dryRun,
+		Force:      *force,
+		OutputPath: *outputPath,
+	})
+	if wizardErr != nil {
+		_, _ = fmt.Fprintf(ctx.stderr, "error: %v\n", wizardErr)
+		return false
 	}
-
-	subCommand := CLISubCommandName(rawSubCommand)
-	cliContext := CLIContext{
-		subCommand, stdout, stderr, args,
-	}
-
-	switch subCommand {
-	case RunCLISubCommandName:
-		RunSharesManager(cliContext)
-		return true, 0
-	case AccessPrivateCLISubCommandName:
-		RunAccessPrivateShare(cliContext)
-		return true, 0
-	case EncryptCLISubCommandName:
-		RunEncryptShareToken(cliContext)
-		return true, 0
-	case DecryptEncryptCLISubCommandName:
-		RunDecryptShareToken(cliContext)
-		return true, 0
-	default:
-		_, _ = fmt.Fprintf(stderr, "Unknown subcommand (2) [%s]", rawSubCommand)
-		_, _ = fmt.Fprintf(stderr, cliUsage)
-		return false, 2
-	}
+	return true
 }
