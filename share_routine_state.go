@@ -294,10 +294,10 @@ func (state *ShareRoutineState) run(
 		}
 
 		// messageChannel <- cleanupMessage
-		log.Printf(fmt.Sprintf(
+		log.Printf(
 			"share routine cleanup for %v (attempt %v):",
 			cleanupMessage, currentRunAttempt,
-		))
+		)
 
 		state.lastError = err
 		if err != nil {

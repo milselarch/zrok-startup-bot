@@ -217,7 +217,7 @@ func InitializeConfig() EditableConfig {
 	for i, shareRequestConfig := range _config.ShareRequests {
 		if validateErr := shareRequestConfig.ValidateConfig(); validateErr != nil {
 			log.Println(fmt.Errorf("share request at index %d failed validation", i))
-			log.Panicf(validateErr.Error())
+			log.Panic(validateErr)
 		}
 		if strings.TrimSpace(shareRequestConfig.UniqueName) == "" {
 			log.Panicf(

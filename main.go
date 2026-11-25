@@ -63,7 +63,6 @@ func runSharesManager(ctx CLIContext) bool {
 	for {
 		time.Sleep(1 * time.Second)
 	}
-	return true
 }
 
 // runCLI handles the non-bot entry points. handled reports whether the caller
