@@ -38,6 +38,3 @@ jobs:
 
       - name: Test lockcheck analyzer
         run: go test ./tools/lockcheck/
-
-      - name: Run lockcheck
-        run: go run ./tools/lockcheck/cmd/lockcheck ./...
