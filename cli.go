@@ -20,6 +20,7 @@ const cliUsage = `Usage:
   zrok-startup-bot -access-private <ENCRYPTED_SHARE_TOKEN>  decrypt <BLOB> and run "zrok2 access private <TOKEN>"
   zrok-startup-bot -encrypt <ENCRYPTED_SHARE_TOKEN>         encrypt a share token for pasting into Telegram
   zrok-startup-bot -decrypt <BLOB>                          decrypt <BLOB> and print the share token
+  zrok-startup-bot gen-share-key                            generate a random share token encryption key
 
 The key is derived from telegram_bot_secret in config.yml, so blobs are only
 readable on a host that can read that file.
@@ -132,6 +133,9 @@ func RunEncryptShareToken(ctx CLIContext) bool {
 		"encrypt", "",
 		"encrypt a share token for Telegram to get <ENCRYPTED_SHARE_TOKEN>",
 	)
+	if ctx.parseSubCommandFlags(flags) != nil {
+		return false
+	}
 
 	tokenCipher, loadTokenCipherErr := loadTokenCipher()
 	if loadTokenCipherErr != nil {
@@ -162,6 +166,9 @@ func RunDecryptShareToken(ctx CLIContext) bool {
 		"decrypt", "",
 		"decrypt <ENCRYPTED_SHARE_TOKEN> and print the share token",
 	)
+	if ctx.parseSubCommandFlags(flags) != nil {
+		return false
+	}
 	if *decryptOnlyArgValue == "" {
 		_, _ = fmt.Fprintf(
 			ctx.stderr, "encrypted share token not provided",
@@ -185,6 +192,21 @@ func RunDecryptShareToken(ctx CLIContext) bool {
 		return false
 	}
 	_, _ = fmt.Fprintln(ctx.stdout, shareToken)
+	return true
+}
+
+// RunGenerateShareKey generates a fresh random key for use as
+// share_token_encryption_key in config.yml. The key is printed to stdout so it
+// can be captured or pasted directly:
+//
+//	zrok-startup-bot gen-share-key
+func RunGenerateShareKey(ctx CLIContext) bool {
+	key, err := config.GenerateShareEncryptionKey()
+	if err != nil {
+		_, _ = fmt.Fprintf(ctx.stderr, "error: %v\n", err)
+		return false
+	}
+	_, _ = fmt.Fprintln(ctx.stdout, key)
 	return true
 }
 

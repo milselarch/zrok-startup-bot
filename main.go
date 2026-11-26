@@ -106,6 +106,9 @@ func runCLI(args []string, stdout, stderr io.Writer) (handled bool, exitCode int
 	case DecryptEncryptCLISubCommandName:
 		RunDecryptShareToken(cliContext)
 		return true, 0
+	case GenerateShareKeyCLISubCommandName:
+		RunGenerateShareKey(cliContext)
+		return true, 0
 	default:
 		_, _ = fmt.Fprintf(stderr, "Unknown subcommand (2) [%s]", rawSubCommand)
 		_, _ = fmt.Fprintf(stderr, cliUsage)

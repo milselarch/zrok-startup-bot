@@ -70,12 +70,12 @@ share_requests:
     backend_mode: tcpTunnel 
     share_mode: private 
     target: localhost:22 
-    enabled: true
+    run_on_start: true
   - unique_name: webthing
     backend_mode: proxy 
     share_mode: public 
     target: http://localhost:8080 
-    enabled: true
+    run_on_start: true
   ```
 
 ### Field reference
@@ -89,7 +89,7 @@ share_requests:
 | `share_requests[].backend_mode` | only `web`, `tcpTunnel`, `udpTunnel` have been tested this far,| 
 | `share_requests[].share_mode` | `public`, `private` |
 | `share_requests[].target` | endpoint to route traffic to|
-| `share_requests[].run_on_start` | whether the share request is run upon the bot starting up|
+| `share_requests[].run_on_start` | optional, defaults to `true`; when `false` the share is registered but not started on bot startup (start it on demand with `/start <unique_name>`) |
 | `share_token_encryption_key` | optional; key used to encrypt tokens shown in chat <br/> if not specified the `telegram_bot_secret` is used instead |
 | `disable_share_token_encryption` | optional; defaults is for encryption to be enabled |
 
@@ -142,6 +142,18 @@ The intended workflow is:
    `zrok2 access private <TOKEN>` in the foreground so you get an access
    session locally.
 
+To create an explicit `share_token_encryption_key` for `config.yml`:
+
+```bash
+zrok-startup-bot gen-share-key
+```
+
+The generated key is printed to stdout; paste it into the
+`share_token_encryption_key` field. Keys generated on different hosts are
+incompatible with each other (and with blobs encrypted under
+`telegram_bot_secret`), so keep the key together with the config it belongs
+to.
+
 ---
 
 ### code generation
@@ -170,14 +182,14 @@ See [LICENSE](LICENSE).
 ## TODO:
 1. option to disable share cleanup on startup
 2. graceful exit + do auto cleanup on graceful exit
-3. get the `enabled` flag to actually do something lol
 4. test that the init command works
-5. cli helper for generating explicit share encryption token
 
 ## DONE:
 1. command to start share
 2. command to stop share
 3. command to list shares
+4. `run_on_start` flag: shares with `run_on_start: false` are registered but not started on boot (start them with `/start <name>`)
+5. `gen-share-key` cli helper for generating an explicit share token encryption key
 4. command to get chat ID (`chat_details`)
 5. command to list shares
 6. only reply to whitelisted chat IDs
