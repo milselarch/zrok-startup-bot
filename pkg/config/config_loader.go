@@ -20,7 +20,7 @@ type ManagedShareRequestConfig struct {
 	BackendMode        sdk.BackendMode `yaml:"backend_mode"`
 	ShareMode          sdk.ShareMode   `yaml:"share_mode"`
 	Target             string          `yaml:"target"`
-	Enabled            bool            `yaml:"enabled"`
+	RunOnStart         bool            `yaml:"run_on_start"`
 	tokenEncryptionKey string          `yaml:"token_encryption_key"`
 }
 

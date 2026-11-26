@@ -135,6 +135,8 @@ func IsValidCLISubCommandName(value string) bool {
 		return true
 	case "encrypt":
 		return true
+	case "gen-share-key":
+		return true
 	case "init":
 		return true
 	case "run":
@@ -150,6 +152,7 @@ func ValidCLISubCommandNames() []string {
 		"access-private",
 		"decrypt",
 		"encrypt",
+		"gen-share-key",
 		"init",
 		"run",
 	}

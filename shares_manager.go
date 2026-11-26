@@ -93,6 +93,15 @@ func CreateShareStateManager(
 
 		shareState := InitShareState(shareRequest, root)
 		stateManager.Shares[uniqueName] = &shareState
+		if !shareRequest.RunOnStart {
+			// share is registered but not started; it can be started
+			// on demand via /start <unique_name>
+			log.Printf(
+				"share %s has run_on_start set to false, not starting it",
+				uniqueName,
+			)
+			continue
+		}
 		if err := shareState.Start(); err != nil {
 			log.Printf("unable to start share %s: %v", uniqueName, err)
 		}

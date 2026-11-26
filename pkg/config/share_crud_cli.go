@@ -35,7 +35,7 @@ func main() {
 		Short: "Manage zrok managed share configs",
 	}
 
-	root.AddCommand(listCmd(), showCmd(), addCmd(), removeCmd(), enableCmd(), disableCmd())
+	root.AddCommand(listCmd(), showCmd(), addCmd(), removeCmd(), runOnStartCmd(), noRunOnStartCmd())
 
 	if err := root.Execute(); err != nil {
 		log.Fatal(err)
@@ -53,11 +53,11 @@ func listCmd() *cobra.Command {
 				return
 			}
 			for _, sr := range config.ShareRequests {
-				status := "disabled"
-				if sr.Enabled {
-					status = "enabled"
+				status := "no"
+				if sr.RunOnStart {
+					status = "yes"
 				}
-				fmt.Printf("- %-20s [%-8s] backend=%-10s share=%-8s target=%s\n",
+				fmt.Printf("- %-20s [run_on_start=%-3s] backend=%-10s share=%-8s target=%s\n",
 					sr.UniqueName, status, sr.BackendMode, sr.ShareMode, sr.Target)
 			}
 		},
@@ -86,7 +86,7 @@ func showCmd() *cobra.Command {
 
 func addCmd() *cobra.Command {
 	var name, target, backendMode, shareMode string
-	var enabled bool
+	var runOnStart bool
 
 	cmd := &cobra.Command{
 		Use:   "add",
@@ -102,7 +102,7 @@ func addCmd() *cobra.Command {
 				BackendMode: sdk.BackendMode(backendMode),
 				ShareMode:   sdk.ShareMode(shareMode),
 				Target:      target,
-				Enabled:     enabled,
+				RunOnStart:  runOnStart,
 			}
 			config.ShareRequests = append(config.ShareRequests, newShare)
 
@@ -116,7 +116,7 @@ func addCmd() *cobra.Command {
 	cmd.Flags().StringVarP(&target, "target", "t", "", "target address, e.g. localhost:8080 (required)")
 	cmd.Flags().StringVarP(&backendMode, "backend-mode", "b", string(sdk.ProxyBackendMode), "backend mode (proxy, web, tcpTunnel, udpTunnel, caddy)")
 	cmd.Flags().StringVarP(&shareMode, "share-mode", "s", string(sdk.PublicShareMode), "share mode (public, private)")
-	cmd.Flags().BoolVarP(&enabled, "enabled", "e", true, "enable immediately")
+	cmd.Flags().BoolVarP(&runOnStart, "run-on-start", "e", true, "start the share when the bot starts")
 	_ = cmd.MarkFlagRequired("name")
 	_ = cmd.MarkFlagRequired("target")
 	return cmd
@@ -146,10 +146,10 @@ func removeCmd() *cobra.Command {
 	return cmd
 }
 
-func enableCmd() *cobra.Command  { return toggleCmd("enable", true) }
-func disableCmd() *cobra.Command { return toggleCmd("disable", false) }
+func runOnStartCmd() *cobra.Command   { return toggleCmd("run-on-start", true) }
+func noRunOnStartCmd() *cobra.Command { return toggleCmd("no-run-on-start", false) }
 
-func toggleCmd(use string, enabled bool) *cobra.Command {
+func toggleCmd(use string, runOnStart bool) *cobra.Command {
 	var name string
 	cmd := &cobra.Command{
 		Use:   use,
@@ -160,12 +160,12 @@ func toggleCmd(use string, enabled bool) *cobra.Command {
 			if idx == -1 {
 				log.Fatalf("no share request named %q found", name)
 			}
-			config.ShareRequests[idx].Enabled = enabled
+			config.ShareRequests[idx].RunOnStart = runOnStart
 
 			if err := SaveConfig(config); err != nil {
 				log.Fatal(err)
 			}
-			fmt.Printf("%sd share request %q\n", use, name)
+			fmt.Printf("set run_on_start=%v for share request %q\n", runOnStart, name)
 		},
 	}
 	cmd.Flags().StringVarP(&name, "name", "n", "", "unique name of the share request (required)")
