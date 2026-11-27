@@ -17,9 +17,9 @@ const defaultZrokBinary = "zrok2"
 const cliUsage = `Usage:
   zrok-startup-bot run                                      run the telegram bot
   zrok-startup-bot init [--dry-run]                         interactively create a new config file
-  zrok-startup-bot -access-private <ENCRYPTED_SHARE_TOKEN>  decrypt <BLOB> and run "zrok2 access private <TOKEN>"
-  zrok-startup-bot -encrypt <ENCRYPTED_SHARE_TOKEN>         encrypt a share token for pasting into Telegram
-  zrok-startup-bot -decrypt <BLOB>                          decrypt <BLOB> and print the share token
+  zrok-startup-bot access-private <ENCRYPTED_SHARE_TOKEN>   decrypt <ENCRYPTED_SHARE_TOKEN> and run "zrok2 access private <SHARE_TOKEN>"
+  zrok-startup-bot encrypt <SHARE_TOKEN>                    encrypt a share token
+  zrok-startup-bot decrypt <ENCRYPTED_SHARE_TOKEN>          decrypt <ENCRYPTED_SHARE_TOKEN> and print the share token
   zrok-startup-bot gen-share-key                            generate a random share token encryption key
 
 The key is derived from telegram_bot_secret in config.yml, so blobs are only
@@ -66,8 +66,16 @@ func (context CLIContext) parseSubCommandFlags(flags *flag.FlagSet) error {
 
 // runZrokAccessPrivate execs zrok in the foreground so its logs and access
 // session are attached to this terminal.
-func runZrokAccessPrivate(binary, shareToken string, stdout, stderr io.Writer) error {
-	cmd := exec.Command(binary, "access", "private", shareToken)
+func runZrokAccessPrivate(
+	binary, shareToken string, extraArgs []string, stdout, stderr io.Writer,
+) error {
+	// build the full argv first; `...` is used exactly once, on the variadic
+	// `arg ...string` of exec.Command
+	cmdArgs := make([]string, 0, 3+len(extraArgs))
+	cmdArgs = append(cmdArgs, "access", "private", shareToken)
+	cmdArgs = append(cmdArgs, extraArgs...)
+
+	cmd := exec.Command(binary, cmdArgs...)
 	cmd.Stdin = os.Stdin
 	cmd.Stdout = stdout
 	cmd.Stderr = stderr
@@ -76,7 +84,7 @@ func runZrokAccessPrivate(binary, shareToken string, stdout, stderr io.Writer) e
 
 func loadTokenCipher() (*tools.ShareTokenCipher, error) {
 	// try to get encrypted share token from -access-private
-	botSecret, secretErr := config.LoadTelegramBotSecret()
+	botSecret, secretErr := config.LoadShareEncryptionKey()
 	if secretErr != nil {
 		return nil, secretErr
 	}
@@ -89,10 +97,15 @@ func loadTokenCipher() (*tools.ShareTokenCipher, error) {
 
 func RunAccessPrivateShare(ctx CLIContext) bool {
 	flags := SpawnFlagsSet()
-	accessPrivateArgValue := flags.String(
-		"access-private", "",
-		"decrypt <ENCRYPTED_SHARE_TOKEN> and run 'zrok2 access private <TOKEN>'",
-	)
+	accessPrivateArgValue, argExists := tools.At(ctx.args, 1)
+	if !argExists {
+		_, _ = fmt.Fprintf(
+			ctx.stderr, "No share token / encrypted share token provided",
+		)
+		return false
+	}
+
+	fmt.Printf("ARGS %s\n", ctx.args)
 	zrokBinary := flags.String(
 		"zrok-bin", defaultZrokBinary, "zrok binary used by -access-private",
 	)
@@ -106,8 +119,16 @@ func RunAccessPrivateShare(ctx CLIContext) bool {
 		return false
 	}
 
+	remaining := flags.Args()[1:]
+	// Anything left over (optionally after a `--` terminator) is handed to zrok:
+	//   zrok-startup-bot access-private <BLOB> -- --bind 127.0.0.1:2222
+	if len(remaining) > 0 && remaining[0] == "--" {
+		remaining = remaining[1:]
+	}
+
 	// try to get encrypted share token from -access-private
-	encryptedShareToken := *accessPrivateArgValue
+	encryptedShareToken := accessPrivateArgValue
+	fmt.Printf("ENCRYPTED_SHARE_TOKEN: %s\n", encryptedShareToken)
 	shareToken, decryptErr := tokenCipher.Decrypt(encryptedShareToken)
 	if decryptErr != nil {
 		// handle decrypt subcommand
@@ -116,7 +137,7 @@ func RunAccessPrivateShare(ctx CLIContext) bool {
 	}
 
 	if runErr := runZrokAccessPrivate(
-		*zrokBinary, shareToken, ctx.stdout, ctx.stderr,
+		*zrokBinary, shareToken, remaining, ctx.stdout, ctx.stderr,
 	); runErr != nil {
 		_, _ = fmt.Fprintf(
 			ctx.stderr, "error running %s access private: %v\n",
