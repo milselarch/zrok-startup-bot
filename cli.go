@@ -150,10 +150,17 @@ func RunAccessPrivateShare(ctx CLIContext) bool {
 
 func RunEncryptShareToken(ctx CLIContext) bool {
 	flags := SpawnFlagsSet()
-	encryptOnlyArgValue := flags.String(
-		"encrypt", "",
-		"encrypt a share token for Telegram to get <ENCRYPTED_SHARE_TOKEN>",
-	)
+	encryptOnlyArgValue, argExists := tools.At(ctx.args, 1)
+	if !argExists {
+		_, _ = fmt.Fprintf(
+			ctx.stderr, "No share token / encrypted share token provided\n",
+		)
+		return false
+	}
+
+	if ctx.parseFlags(flags) != nil {
+		return false
+	}
 	if ctx.parseSubCommandFlags(flags) != nil {
 		return false
 	}
@@ -163,16 +170,16 @@ func RunEncryptShareToken(ctx CLIContext) bool {
 		_, _ = fmt.Fprintf(ctx.stderr, "error: %v\n", loadTokenCipherErr)
 		return false
 	}
-	if *encryptOnlyArgValue == "" {
+	if encryptOnlyArgValue == "" {
 		_, _ = fmt.Fprintf(
-			ctx.stderr, "Share token to encrypt not provided",
+			ctx.stderr, "Share token to encrypt not provided\n",
 		)
 		_, _ = fmt.Fprintf(ctx.stderr, cliUsage)
 		_, _ = fmt.Fprintln(ctx.stdout)
 		return false
 	}
 
-	encryptedToken, err := tokenCipher.Encrypt(*encryptOnlyArgValue)
+	encryptedToken, err := tokenCipher.Encrypt(encryptOnlyArgValue)
 	if err != nil {
 		_, _ = fmt.Fprintf(ctx.stderr, "error: %v\n", err)
 		return true
@@ -183,16 +190,24 @@ func RunEncryptShareToken(ctx CLIContext) bool {
 
 func RunDecryptShareToken(ctx CLIContext) bool {
 	flags := SpawnFlagsSet()
-	decryptOnlyArgValue := flags.String(
-		"decrypt", "",
-		"decrypt <ENCRYPTED_SHARE_TOKEN> and print the share token",
-	)
+	decryptOnlyArgValue, argExists := tools.At(ctx.args, 1)
+	if !argExists {
+		_, _ = fmt.Fprintf(
+			ctx.stderr, "No encrypted share token provided",
+		)
+		return false
+	}
+
+	if ctx.parseFlags(flags) != nil {
+		return false
+	}
 	if ctx.parseSubCommandFlags(flags) != nil {
 		return false
 	}
-	if *decryptOnlyArgValue == "" {
+
+	if decryptOnlyArgValue == "" {
 		_, _ = fmt.Fprintf(
-			ctx.stderr, "encrypted share token not provided",
+			ctx.stderr, "Encrypted share token not provided",
 		)
 		_, _ = fmt.Fprintf(ctx.stderr, cliUsage)
 		_, _ = fmt.Fprintln(ctx.stdout)
@@ -205,7 +220,7 @@ func RunDecryptShareToken(ctx CLIContext) bool {
 		return false
 	}
 
-	encryptedShareToken := *decryptOnlyArgValue
+	encryptedShareToken := decryptOnlyArgValue
 	shareToken, decryptErr := tokenCipher.Decrypt(encryptedShareToken)
 	if decryptErr != nil {
 		// handle decrypt subcommand
