@@ -57,12 +57,14 @@ to have other manually-managed zrok shares running in the same environment.
 
 ## minimal working `config.yml`
 
-`init` produces a config with no shares, details (shares, explicit encryption key) 
+`init` produces a config with no shares, details like 
+share configs and an explicit encryption key 
 can be filled up by hand afterward like as follows: 
 
 ```yaml
 yaml version: 0.1.0 
 telegram_bot_secret: "123456789:AAE...your-botfather-token"
+share_token_encryption_key: d6U39Me6dUotuqV37MYJ3oDenBrQsIJ7C-8bkIyUojg
 chat_whitelist:
   123456789 # your Telegram user id 
 share_requests:
@@ -91,7 +93,7 @@ share_requests:
 | `share_requests[].target` | endpoint to route traffic to|
 | `share_requests[].run_on_start` | optional, defaults to `true`; when `false` the share is registered but not started on bot startup (start it on demand with `/start <unique_name>`) |
 | `share_token_encryption_key` | optional; key used to encrypt tokens shown in chat <br/> if not specified the `telegram_bot_secret` is used instead |
-| `disable_share_token_encryption` | optional; defaults is for encryption to be enabled |
+| `enable_share_token_encryption` | optional; default is for encryption to be disabled |
 
 Config is validated at load time and the program will quit given an invalid entry 
 (e.g. invalid enum, malformed target, empty `unique_name`).

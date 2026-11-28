@@ -54,7 +54,7 @@ func listCmd() *cobra.Command {
 			}
 			for _, sr := range config.ShareRequests {
 				status := "no"
-				if sr.RunOnStart {
+				if sr.IsRunOnStart() {
 					status = "yes"
 				}
 				fmt.Printf("- %-20s [run_on_start=%-3s] backend=%-10s share=%-8s target=%s\n",
@@ -102,7 +102,7 @@ func addCmd() *cobra.Command {
 				BackendMode: sdk.BackendMode(backendMode),
 				ShareMode:   sdk.ShareMode(shareMode),
 				Target:      target,
-				RunOnStart:  runOnStart,
+				RunOnStart:  new(runOnStart),
 			}
 			config.ShareRequests = append(config.ShareRequests, newShare)
 
@@ -160,7 +160,7 @@ func toggleCmd(use string, runOnStart bool) *cobra.Command {
 			if idx == -1 {
 				log.Fatalf("no share request named %q found", name)
 			}
-			config.ShareRequests[idx].RunOnStart = runOnStart
+			config.ShareRequests[idx].RunOnStart = new(runOnStart)
 
 			if err := SaveConfig(config); err != nil {
 				log.Fatal(err)

@@ -21,6 +21,7 @@ const cliUsage = `Usage:
   zrok-startup-bot encrypt <SHARE_TOKEN>                    encrypt a share token
   zrok-startup-bot decrypt <ENCRYPTED_SHARE_TOKEN>          decrypt <ENCRYPTED_SHARE_TOKEN> and print the share token
   zrok-startup-bot gen-share-key                            generate a random share token encryption key
+  zrok-startup-bot version                                  get bot version
 
 The key is derived from telegram_bot_secret in config.yml, so blobs are only
 readable on a host that can read that file.
@@ -93,6 +94,11 @@ func loadTokenCipher() (*tools.ShareTokenCipher, error) {
 		return nil, secretErr
 	}
 	return tokenCipher, nil
+}
+
+func RunGetVersion(ctx CLIContext) {
+	_, _ = fmt.Fprintf(ctx.stdout, constants.CurrentVersion)
+	_, _ = fmt.Fprintf(ctx.stdout, "\n")
 }
 
 func RunAccessPrivateShare(ctx CLIContext) bool {

@@ -123,7 +123,7 @@ func (state *ShareRoutineState) GetStateMessageLocked() string {
 		state.ResolveShareTokenLocked(),
 		// state.ResolveShareToken(),
 		state.Config.Target,
-		state.Config.RunOnStart,
+		state.Config.IsRunOnStart(),
 	)
 	// TODO: include share token and frontend endpoints if available
 	msg = strings.Trim(dedent.Dedent(msg), "\n")
@@ -173,7 +173,7 @@ func (state *ShareRoutineState) GetMarkdownStateMessageLocked() string {
 		"State: " + esc(state.shareStateStatus),
 		shareTokenLabel + tokenStr,
 		"Target: " + esc(state.Config.Target),
-		"Run On Start: " + esc(state.Config.RunOnStart),
+		"Run On Start: " + esc(state.Config.IsRunOnStart()),
 	}
 	return strings.Join(lines, "\n")
 }

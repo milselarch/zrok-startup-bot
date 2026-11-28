@@ -122,6 +122,9 @@ func runCLI(args []string, stdout, stderr io.Writer) (handled bool, exitCode int
 			return true, 2
 		}
 		return true, 0
+	case GetVersionCLISubCommandName:
+		RunGetVersion(cliContext)
+		return true, 0
 	default:
 		_, _ = fmt.Fprintf(
 			stderr, "Unknown subcommand (2) [%s]\n\n%s\n",

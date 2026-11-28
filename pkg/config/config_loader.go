@@ -20,8 +20,15 @@ type ManagedShareRequestConfig struct {
 	BackendMode        sdk.BackendMode `yaml:"backend_mode"`
 	ShareMode          sdk.ShareMode   `yaml:"share_mode"`
 	Target             string          `yaml:"target"`
-	RunOnStart         bool            `yaml:"run_on_start"`
+	RunOnStart         *bool           `yaml:"run_on_start"`
 	tokenEncryptionKey string          `yaml:"token_encryption_key"`
+}
+
+func (config *ManagedShareRequestConfig) IsRunOnStart() bool {
+	if config.RunOnStart == nil {
+		return true
+	}
+	return *config.RunOnStart
 }
 
 func (config *ManagedShareRequestConfig) ValidateConfig() error {
@@ -107,12 +114,20 @@ type EditableConfig struct {
 	// If ShareTokenEncryptionKey is not provided, we use the TelegramBotSecret
 	// to encrypt the share token instead
 	ShareTokenEncryptionKey string `yaml:"share_token_encryption_key"`
-	// Share token encryption is enabled by default
-	DisableShareTokenEncryption bool `yaml:"disable_share_token_encryption"`
+	// Share token encryption is disabled by default
+	// (unless ShareTokenEncryptionKey is provided explicitly)
+	EnableShareTokenEncryption *bool `yaml:"enable_share_token_encryption"`
 }
 
 func (editableConfig *EditableConfig) getEffectiveEncryptionToken() string {
-	if editableConfig.DisableShareTokenEncryption {
+	var enableShareTokenEncryption bool
+	if editableConfig.EnableShareTokenEncryption == nil {
+		enableShareTokenEncryption = editableConfig.ShareTokenEncryptionKey != ""
+	} else {
+		enableShareTokenEncryption = *editableConfig.EnableShareTokenEncryption
+	}
+
+	if !enableShareTokenEncryption {
 		return ""
 	}
 	if editableConfig.ShareTokenEncryptionKey != "" {
