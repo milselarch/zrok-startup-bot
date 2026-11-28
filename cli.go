@@ -111,7 +111,6 @@ func RunAccessPrivateShare(ctx CLIContext) bool {
 		return false
 	}
 
-	fmt.Printf("ARGS %s\n", ctx.args)
 	zrokBinary := flags.String(
 		"zrok-bin", defaultZrokBinary, "zrok binary used by -access-private",
 	)
