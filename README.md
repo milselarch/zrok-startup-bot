@@ -112,7 +112,10 @@ share_requests:
     run_on_start: true
 ```
 
-To enable share token encryption, the `enable_share_token_encryption` field 
+To enable share token encryption 
+(i.e. the bot will send out encrypted share tokens in messages  
+rather than their plaintext values like in the above example)
+, the `enable_share_token_encryption` field 
 can be set, and encrypted share tokens can be decrypted and 
 used to access the corresponding private share via 
 `zrok-startup-bot access-private <ENCRYPTED_SHARE_TOKEN>`
@@ -169,9 +172,29 @@ from the bot. Status/message broadcasts are sent to every entry in
 
 ## Sharing a private share token
 
-Private share tokens are encrypted by default for security reasons - 
-Defaults to `telegram_bot_secret`, but a separate share token encryption 
-key can be provided via `ShareTokenEncryptionKey` in `config.yml` instead.
+Adding a `enable_share_token_encryption` field to 
+the config such as in: 
+
+```yaml
+yaml version: 0.1.0
+telegram_bot_secret: "123456789:AAE...your-botfather-token"
+enable_share_token_encryption: true
+chat_whitelist:
+   123456789 # your Telegram user id 
+
+```
+
+will tell the telegram bot to encrypt private share access tokens 
+when sending them out in a message.  
+
+If share token encryption is enabled, the encryption key 
+defaults to `telegram_bot_secret`, but a separate share token encryption 
+key can be provided via `share_token_encryption_key` in 
+`config.yml` instead.
+
+Do note that setting `share_token_encryption_key` without setting 
+`enable_share_token_encryption` will enable encryption of private 
+share tokens by default as well.
 
 The intended workflow is:
 
