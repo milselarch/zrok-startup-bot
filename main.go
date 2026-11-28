@@ -18,6 +18,9 @@ import (
 func runSharesManager(ctx CLIContext) bool {
 	_config := config.InitializeConfig()
 	flags := SpawnFlagsSet()
+	if parseErr := ctx.parseSubCommandFlags(flags); parseErr != nil {
+		return false
+	}
 	if flags.NArg() > 0 {
 		_, _ = fmt.Fprintf(
 			ctx.stderr, "unexpected arguments: %v\n\n%s\n",
@@ -90,7 +93,9 @@ func runCLI(args []string, stdout, stderr io.Writer) (handled bool, exitCode int
 
 	switch subCommand {
 	case RunCLISubCommandName:
-		runSharesManager(cliContext)
+		if !runSharesManager(cliContext) {
+			return true, 2
+		}
 		return true, 0
 	case InitCLISubCommandName:
 		if !RunInitConfig(cliContext) {
@@ -98,21 +103,34 @@ func runCLI(args []string, stdout, stderr io.Writer) (handled bool, exitCode int
 		}
 		return true, 0
 	case AccessPrivateCLISubCommandName:
-		RunAccessPrivateShare(cliContext)
+		if !RunAccessPrivateShare(cliContext) {
+			return true, 2
+		}
 		return true, 0
 	case EncryptCLISubCommandName:
-		RunEncryptShareToken(cliContext)
+		if !RunEncryptShareToken(cliContext) {
+			return true, 2
+		}
 		return true, 0
 	case DecryptEncryptCLISubCommandName:
-		RunDecryptShareToken(cliContext)
+		if !RunDecryptShareToken(cliContext) {
+			return true, 2
+		}
 		return true, 0
 	case GenerateShareKeyCLISubCommandName:
-		RunGenerateShareKey(cliContext)
+		if !RunGenerateShareKey(cliContext) {
+			return true, 2
+		}
+		return true, 0
+	case GetVersionCLISubCommandName:
+		RunGetVersion(cliContext)
 		return true, 0
 	default:
-		_, _ = fmt.Fprintf(stderr, "Unknown subcommand (2) [%s]", rawSubCommand)
-		_, _ = fmt.Fprintf(stderr, cliUsage)
-		return false, 2
+		_, _ = fmt.Fprintf(
+			stderr, "Unknown subcommand (2) [%s]\n\n%s\n",
+			rawSubCommand, cliUsage,
+		)
+		return true, 2
 	}
 }
 

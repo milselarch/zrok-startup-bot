@@ -9,4 +9,5 @@ const (
 	EncryptCLISubCommandName          CLISubCommandName = "encrypt"
 	DecryptEncryptCLISubCommandName   CLISubCommandName = "decrypt"
 	GenerateShareKeyCLISubCommandName CLISubCommandName = "gen-share-key"
+	GetVersionCLISubCommandName       CLISubCommandName = "version"
 )

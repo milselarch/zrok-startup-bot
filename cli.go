@@ -17,10 +17,11 @@ const defaultZrokBinary = "zrok2"
 const cliUsage = `Usage:
   zrok-startup-bot run                                      run the telegram bot
   zrok-startup-bot init [--dry-run]                         interactively create a new config file
-  zrok-startup-bot -access-private <ENCRYPTED_SHARE_TOKEN>  decrypt <BLOB> and run "zrok2 access private <TOKEN>"
-  zrok-startup-bot -encrypt <ENCRYPTED_SHARE_TOKEN>         encrypt a share token for pasting into Telegram
-  zrok-startup-bot -decrypt <BLOB>                          decrypt <BLOB> and print the share token
+  zrok-startup-bot access-private <ENCRYPTED_SHARE_TOKEN>   decrypt <ENCRYPTED_SHARE_TOKEN> and run "zrok2 access private <SHARE_TOKEN>"
+  zrok-startup-bot encrypt <SHARE_TOKEN>                    encrypt a share token
+  zrok-startup-bot decrypt <ENCRYPTED_SHARE_TOKEN>          decrypt <ENCRYPTED_SHARE_TOKEN> and print the share token
   zrok-startup-bot gen-share-key                            generate a random share token encryption key
+  zrok-startup-bot version                                  get bot version
 
 The key is derived from telegram_bot_secret in config.yml, so blobs are only
 readable on a host that can read that file.
@@ -66,8 +67,16 @@ func (context CLIContext) parseSubCommandFlags(flags *flag.FlagSet) error {
 
 // runZrokAccessPrivate execs zrok in the foreground so its logs and access
 // session are attached to this terminal.
-func runZrokAccessPrivate(binary, shareToken string, stdout, stderr io.Writer) error {
-	cmd := exec.Command(binary, "access", "private", shareToken)
+func runZrokAccessPrivate(
+	binary, shareToken string, extraArgs []string, stdout, stderr io.Writer,
+) error {
+	// build the full argv first; `...` is used exactly once, on the variadic
+	// `arg ...string` of exec.Command
+	cmdArgs := make([]string, 0, 3+len(extraArgs))
+	cmdArgs = append(cmdArgs, "access", "private", shareToken)
+	cmdArgs = append(cmdArgs, extraArgs...)
+
+	cmd := exec.Command(binary, cmdArgs...)
 	cmd.Stdin = os.Stdin
 	cmd.Stdout = stdout
 	cmd.Stderr = stderr
@@ -76,7 +85,7 @@ func runZrokAccessPrivate(binary, shareToken string, stdout, stderr io.Writer) e
 
 func loadTokenCipher() (*tools.ShareTokenCipher, error) {
 	// try to get encrypted share token from -access-private
-	botSecret, secretErr := config.LoadTelegramBotSecret()
+	botSecret, secretErr := config.LoadShareEncryptionKey()
 	if secretErr != nil {
 		return nil, secretErr
 	}
@@ -87,12 +96,21 @@ func loadTokenCipher() (*tools.ShareTokenCipher, error) {
 	return tokenCipher, nil
 }
 
+func RunGetVersion(ctx CLIContext) {
+	_, _ = fmt.Fprintf(ctx.stdout, constants.CurrentVersion)
+	_, _ = fmt.Fprintf(ctx.stdout, "\n")
+}
+
 func RunAccessPrivateShare(ctx CLIContext) bool {
 	flags := SpawnFlagsSet()
-	accessPrivateArgValue := flags.String(
-		"access-private", "",
-		"decrypt <ENCRYPTED_SHARE_TOKEN> and run 'zrok2 access private <TOKEN>'",
-	)
+	accessPrivateArgValue, argExists := tools.At(ctx.args, 1)
+	if !argExists {
+		_, _ = fmt.Fprintf(
+			ctx.stderr, "No share token / encrypted share token provided",
+		)
+		return false
+	}
+
 	zrokBinary := flags.String(
 		"zrok-bin", defaultZrokBinary, "zrok binary used by -access-private",
 	)
@@ -106,8 +124,15 @@ func RunAccessPrivateShare(ctx CLIContext) bool {
 		return false
 	}
 
+	remaining := flags.Args()[1:]
+	// Anything left over (optionally after a `--` terminator) is handed to zrok:
+	//   zrok-startup-bot access-private <BLOB> -- --bind 127.0.0.1:2222
+	if len(remaining) > 0 && remaining[0] == "--" {
+		remaining = remaining[1:]
+	}
+
 	// try to get encrypted share token from -access-private
-	encryptedShareToken := *accessPrivateArgValue
+	encryptedShareToken := accessPrivateArgValue
 	shareToken, decryptErr := tokenCipher.Decrypt(encryptedShareToken)
 	if decryptErr != nil {
 		// handle decrypt subcommand
@@ -116,7 +141,7 @@ func RunAccessPrivateShare(ctx CLIContext) bool {
 	}
 
 	if runErr := runZrokAccessPrivate(
-		*zrokBinary, shareToken, ctx.stdout, ctx.stderr,
+		*zrokBinary, shareToken, remaining, ctx.stdout, ctx.stderr,
 	); runErr != nil {
 		_, _ = fmt.Fprintf(
 			ctx.stderr, "error running %s access private: %v\n",
@@ -129,10 +154,17 @@ func RunAccessPrivateShare(ctx CLIContext) bool {
 
 func RunEncryptShareToken(ctx CLIContext) bool {
 	flags := SpawnFlagsSet()
-	encryptOnlyArgValue := flags.String(
-		"encrypt", "",
-		"encrypt a share token for Telegram to get <ENCRYPTED_SHARE_TOKEN>",
-	)
+	encryptOnlyArgValue, argExists := tools.At(ctx.args, 1)
+	if !argExists {
+		_, _ = fmt.Fprintf(
+			ctx.stderr, "No share token / encrypted share token provided\n",
+		)
+		return false
+	}
+
+	if ctx.parseFlags(flags) != nil {
+		return false
+	}
 	if ctx.parseSubCommandFlags(flags) != nil {
 		return false
 	}
@@ -142,16 +174,16 @@ func RunEncryptShareToken(ctx CLIContext) bool {
 		_, _ = fmt.Fprintf(ctx.stderr, "error: %v\n", loadTokenCipherErr)
 		return false
 	}
-	if *encryptOnlyArgValue == "" {
+	if encryptOnlyArgValue == "" {
 		_, _ = fmt.Fprintf(
-			ctx.stderr, "Share token to encrypt not provided",
+			ctx.stderr, "Share token to encrypt not provided\n",
 		)
 		_, _ = fmt.Fprintf(ctx.stderr, cliUsage)
 		_, _ = fmt.Fprintln(ctx.stdout)
 		return false
 	}
 
-	encryptedToken, err := tokenCipher.Encrypt(*encryptOnlyArgValue)
+	encryptedToken, err := tokenCipher.Encrypt(encryptOnlyArgValue)
 	if err != nil {
 		_, _ = fmt.Fprintf(ctx.stderr, "error: %v\n", err)
 		return true
@@ -162,16 +194,24 @@ func RunEncryptShareToken(ctx CLIContext) bool {
 
 func RunDecryptShareToken(ctx CLIContext) bool {
 	flags := SpawnFlagsSet()
-	decryptOnlyArgValue := flags.String(
-		"decrypt", "",
-		"decrypt <ENCRYPTED_SHARE_TOKEN> and print the share token",
-	)
+	decryptOnlyArgValue, argExists := tools.At(ctx.args, 1)
+	if !argExists {
+		_, _ = fmt.Fprintf(
+			ctx.stderr, "No encrypted share token provided",
+		)
+		return false
+	}
+
+	if ctx.parseFlags(flags) != nil {
+		return false
+	}
 	if ctx.parseSubCommandFlags(flags) != nil {
 		return false
 	}
-	if *decryptOnlyArgValue == "" {
+
+	if decryptOnlyArgValue == "" {
 		_, _ = fmt.Fprintf(
-			ctx.stderr, "encrypted share token not provided",
+			ctx.stderr, "Encrypted share token not provided",
 		)
 		_, _ = fmt.Fprintf(ctx.stderr, cliUsage)
 		_, _ = fmt.Fprintln(ctx.stdout)
@@ -184,7 +224,7 @@ func RunDecryptShareToken(ctx CLIContext) bool {
 		return false
 	}
 
-	encryptedShareToken := *decryptOnlyArgValue
+	encryptedShareToken := decryptOnlyArgValue
 	shareToken, decryptErr := tokenCipher.Decrypt(encryptedShareToken)
 	if decryptErr != nil {
 		// handle decrypt subcommand

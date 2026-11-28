@@ -141,6 +141,8 @@ func IsValidCLISubCommandName(value string) bool {
 		return true
 	case "run":
 		return true
+	case "version":
+		return true
 	default:
 		return false
 	}
@@ -155,5 +157,6 @@ func ValidCLISubCommandNames() []string {
 		"gen-share-key",
 		"init",
 		"run",
+		"version",
 	}
 }

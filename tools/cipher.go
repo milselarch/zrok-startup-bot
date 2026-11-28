@@ -100,7 +100,9 @@ func (c *ShareTokenCipher) Decrypt(blob string) (string, error) {
 	if err != nil {
 		// Deliberately vague: no oracle for guessing the bot token.
 		return "", errors.New(
-			"unable to decrypt share token (wrong telegram bot token or corrupted value)",
+			"unable to decrypt share token " +
+				"(wrong telegram bot token / encryption key or " +
+				"corrupted value)",
 		)
 	}
 	return string(plaintext), nil

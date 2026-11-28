@@ -31,18 +31,51 @@ zrok2 status # should say enabled```
 
 ### Quickstart
 
-1. build executable (or use go run . instead of ./zrok-startup-bot below)
+1. build executable (or use `go run .` instead of `./zrok-startup-bot` below)
    `go build -o zrok-startup-bot .`
 2. create config.yml interactively
    `./zrok-startup-bot init`
-3. edit `config.yml` and add at least one share request (see below)
+3. edit `config.yml` and add at least one share request 
+   (see the `minimal working config.yml` section below)
 4. run the bot - `./zrok-startup-bot run`
 
 `run` must be started **from the directory that contains `config.yml`** — the
-path is the hardcoded relative `config.yml`, there is no `--config` flag.
+path is the hardcoded relative `config.yml` (TODO: add a `--config` flag)
 
 If `config.yml` is missing, `run` silently writes a default one (empty share
 list, empty whitelist) and then starts with nothing to manage.
+
+#### Example chatbot output:
+
+#### 11:36 am — `zrok_startup_bot` - `Bot started with 3 share configs.`
+#### 11:36 am — **You** - `/list`
+#### 11:36 am — `zrok_startup_bot`
+```
+Share 'ssh-localhost':
+[attempt=1] routine started
+```
+#### 11:36 am — `zrok_startup_bot`
+> `/list`
+```
+Currently managing 3 shares:
+
+Share ollama
+[Run Attempt: 1]
+State: STARTING
+Share Token: 4kq9xr73mplv
+Target: 127.0.0.1:11434
+Run On Start: true
+
+Share webserver
+[Run Attempt: 1]
+State: STARTING
+Share Token: vp1a3s6jrt0k
+Target: http://127.0.0.1:6006
+Run On Start: true
+```
+
+After which you can run `zrok2 access private vp1a3s6jrt0k` for example 
+to open a port on your client machine to access your webserver.
 
 ### ⚠️ warning: existing shares (for current env) are deleted on startup
 
@@ -57,7 +90,8 @@ to have other manually-managed zrok shares running in the same environment.
 
 ## minimal working `config.yml`
 
-`init` produces a config with no shares, details (shares, explicit encryption key) 
+The `init` subcommand produces a config with no shares, 
+and details like configs for specific share requests 
 can be filled up by hand afterward like as follows: 
 
 ```yaml
@@ -76,7 +110,12 @@ share_requests:
     share_mode: public 
     target: http://localhost:8080 
     run_on_start: true
-  ```
+```
+
+To enable share token encryption, the `enable_share_token_encryption` field 
+can be set, and encrypted share tokens can be decrypted and 
+used to access the corresponding private share via 
+`zrok-startup-bot access-private <ENCRYPTED_SHARE_TOKEN>`
 
 ### Field reference
 
@@ -91,7 +130,7 @@ share_requests:
 | `share_requests[].target` | endpoint to route traffic to|
 | `share_requests[].run_on_start` | optional, defaults to `true`; when `false` the share is registered but not started on bot startup (start it on demand with `/start <unique_name>`) |
 | `share_token_encryption_key` | optional; key used to encrypt tokens shown in chat <br/> if not specified the `telegram_bot_secret` is used instead |
-| `disable_share_token_encryption` | optional; defaults is for encryption to be enabled |
+| `enable_share_token_encryption` | optional; default is for encryption to be disabled |
 
 Config is validated at load time and the program will quit given an invalid entry 
 (e.g. invalid enum, malformed target, empty `unique_name`).
