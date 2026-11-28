@@ -134,7 +134,6 @@ func RunAccessPrivateShare(ctx CLIContext) bool {
 
 	// try to get encrypted share token from -access-private
 	encryptedShareToken := accessPrivateArgValue
-	fmt.Printf("ENCRYPTED_SHARE_TOKEN: %s\n", encryptedShareToken)
 	shareToken, decryptErr := tokenCipher.Decrypt(encryptedShareToken)
 	if decryptErr != nil {
 		// handle decrypt subcommand
