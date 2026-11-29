@@ -1,0 +1,70 @@
+
+name: Version Bump Check
+
+on:
+  push:
+    branches: [master]
+
+permissions:
+  contents: read
+
+jobs:
+  version-bump:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # the previous tip must be present to read its copy of constants.go
+          fetch-depth: 0
+
+      - name: CurrentVersion must be incremented
+        env:
+          BEFORE: ${{ github.event.before }}
+          CONSTANTS_PATH: pkg/constants/constants.go
+        run: |
+          set -euo pipefail
+
+          # handles `const CurrentVersion string = "1.0.0"`
+          extract() {
+            grep -oE 'CurrentVersion[[:space:]]+string[[:space:]]*=[[:space:]]*"[^"]+"' \
+              | sed -E 's/.*"([^"]+)".*/\1/'
+          }
+
+          if [ -z "${BEFORE:-}" ] || [ "$BEFORE" = "0000000000000000000000000000000000000000" ]; then
+            echo "No previous commit (first push to this branch); skipping."
+            exit 0
+          fi
+
+          if git log -1 --pretty=%B | grep -qE '\[skip-version\]'; then
+            echo "Head commit asks for [skip-version]; skipping."
+            exit 0
+          fi
+
+          if ! git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+            echo "::error::Cannot resolve previous commit $BEFORE — fetch-depth too shallow?"
+            exit 1
+          fi
+
+          old=$(git show "$BEFORE:$CONSTANTS_PATH" | extract || true)
+          new=$(extract < "$CONSTANTS_PATH")
+
+          if [ -z "$old" ] || [ -z "$new" ]; then
+            echo "::error::Could not parse CurrentVersion (old='$old' new='$new') from $CONSTANTS_PATH"
+            exit 1
+          fi
+
+          echo "before: $old"
+          echo "after:  $new"
+
+          if [ "$old" = "$new" ]; then
+            echo "::error::CurrentVersion was not bumped (still $old). Update $CONSTANTS_PATH."
+            exit 1
+          fi
+
+          highest=$(printf '%s\n%s\n' "$old" "$new" | sort -V | tail -n1)
+          if [ "$highest" != "$new" ]; then
+            echo "::error::CurrentVersion must increase: $old -> $new is not an increase"
+            exit 1
+          fi
+
+          echo "OK: $old -> $new"
