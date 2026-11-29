@@ -80,6 +80,16 @@ func runZrokAccessPrivate(
 	cmd.Stdin = os.Stdin
 	cmd.Stdout = stdout
 	cmd.Stderr = stderr
+
+	// redact the token (index 2 of the argv) before echoing the command
+	logArgs := make([]string, len(cmd.Args))
+	copy(logArgs, cmd.Args)
+	if len(logArgs) > 3 {
+		// TODO: add a flag to print actual share token?
+		logArgs[3] = "<REDACTED_SHARE_TOKEN>"
+	}
+
+	_, _ = fmt.Fprintf(cmd.Stderr, "executing:\n%q\n", logArgs)
 	return cmd.Run()
 }
 
@@ -114,7 +124,7 @@ func RunAccessPrivateShare(ctx CLIContext) bool {
 	zrokBinary := flags.String(
 		"zrok-bin", defaultZrokBinary, "zrok binary used by -access-private",
 	)
-	if ctx.parseFlags(flags) != nil {
+	if ctx.parseSubCommandFlags(flags) != nil {
 		return false
 	}
 
