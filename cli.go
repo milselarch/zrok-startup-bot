@@ -101,7 +101,7 @@ func loadTokenCipher() (*tools.ShareTokenCipher, error) {
 	}
 	tokenCipher, cipherErr := tools.NewShareTokenCipher(botSecret)
 	if cipherErr != nil {
-		return nil, secretErr
+		return nil, cipherErr
 	}
 	return tokenCipher, nil
 }
@@ -128,9 +128,9 @@ func RunAccessPrivateShare(ctx CLIContext) bool {
 		return false
 	}
 
-	tokenCipher, loadTokenCipherErr := loadTokenCipher()
-	if loadTokenCipherErr != nil {
-		_, _ = fmt.Fprintf(ctx.stderr, "error: %v\n", loadTokenCipherErr)
+	encryptionKeyCandidates, err := config.LoadShareEncryptionKeyCandidates()
+	if err != nil {
+		_, _ = fmt.Fprintf(ctx.stderr, "Failed to load share keys: %v\n", err)
 		return false
 	}
 
@@ -141,15 +141,35 @@ func RunAccessPrivateShare(ctx CLIContext) bool {
 		remaining = remaining[1:]
 	}
 
-	// try to get encrypted share token from -access-private
-	encryptedShareToken := accessPrivateArgValue
-	shareToken, decryptErr := tokenCipher.Decrypt(encryptedShareToken)
-	if decryptErr != nil {
-		// handle decrypt subcommand
-		_, _ = fmt.Fprintf(ctx.stderr, "error: %v\n", decryptErr)
+	var shareTokenPtr *string
+	for _, encryptionKeyCandidate := range encryptionKeyCandidates {
+		tokenCipher, loadTokenCipherErr := encryptionKeyCandidate.ToTokenCipher()
+		label := encryptionKeyCandidate.GetLabel()
+		_, _ = fmt.Fprintf(ctx.stdout, "Trying key: %s\n", label)
+
+		if loadTokenCipherErr != nil {
+			_, _ = fmt.Fprintf(ctx.stderr, "error trying key: %v\n", loadTokenCipherErr)
+			continue
+		}
+
+		encryptedShareToken := accessPrivateArgValue
+		_shareToken, decryptErr := tokenCipher.Decrypt(encryptedShareToken)
+		if decryptErr != nil {
+			// handle decrypt subcommand
+			_, _ = fmt.Fprintf(ctx.stderr, "decryption error: %v\n", decryptErr)
+			continue
+		}
+
+		shareTokenPtr = &_shareToken
+		break
+	}
+
+	if shareTokenPtr == nil {
+		_, _ = fmt.Fprintf(ctx.stderr, "Failed to find a key to decrypt share token\n")
 		return false
 	}
 
+	shareToken := *shareTokenPtr
 	if runErr := runZrokAccessPrivate(
 		*zrokBinary, shareToken, remaining, ctx.stdout, ctx.stderr,
 	); runErr != nil {
@@ -163,6 +183,7 @@ func RunAccessPrivateShare(ctx CLIContext) bool {
 }
 
 func RunEncryptShareToken(ctx CLIContext) bool {
+	// TODO: pass in a specific share whose key we want to use
 	flags := SpawnFlagsSet()
 	encryptOnlyArgValue, argExists := tools.At(ctx.args, 1)
 	if !argExists {
@@ -203,6 +224,7 @@ func RunEncryptShareToken(ctx CLIContext) bool {
 }
 
 func RunDecryptShareToken(ctx CLIContext) bool {
+	// TODO: pass in a specific share whose key we want to use
 	flags := SpawnFlagsSet()
 	decryptOnlyArgValue, argExists := tools.At(ctx.args, 1)
 	if !argExists {

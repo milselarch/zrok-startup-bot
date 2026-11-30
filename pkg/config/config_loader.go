@@ -21,7 +21,7 @@ type ManagedShareRequestConfig struct {
 	ShareMode          sdk.ShareMode   `yaml:"share_mode"`
 	Target             string          `yaml:"target"`
 	RunOnStart         *bool           `yaml:"run_on_start"`
-	tokenEncryptionKey string          `yaml:"token_encryption_key"`
+	TokenEncryptionKey string          `yaml:"token_encryption_key"`
 }
 
 func (config *ManagedShareRequestConfig) IsRunOnStart() bool {
@@ -63,13 +63,13 @@ func (config *ManagedShareRequestConfig) ValidateConfig() error {
 func (config *ManagedShareRequestConfig) PropagateShareTokenEncryptionKey(
 	encryptionKey string,
 ) bool {
-	if config.tokenEncryptionKey != "" {
+	if config.TokenEncryptionKey != "" {
 		return false
 	}
 	if encryptionKey == "" {
 		return false
 	}
-	config.tokenEncryptionKey = encryptionKey
+	config.TokenEncryptionKey = encryptionKey
 	return true
 }
 
@@ -77,12 +77,12 @@ func (config *ManagedShareRequestConfig) ApplyConditionalEncryption(
 	plaintext string,
 ) (string, error) {
 	// Encrypt plaintext if key is available, else return plaintext
-	if strings.TrimSpace(config.tokenEncryptionKey) == "" {
+	if strings.TrimSpace(config.TokenEncryptionKey) == "" {
 		// if there's no token encryption key, just return the plainText
 		return plaintext, nil
 	}
 
-	cipher, err := tools.NewShareTokenCipher(config.tokenEncryptionKey)
+	cipher, err := tools.NewShareTokenCipher(config.TokenEncryptionKey)
 	if err != nil {
 		return "", err
 	}
@@ -182,16 +182,85 @@ func LoadTelegramBotSecret() (string, error) {
 }
 
 func LoadShareEncryptionKey() (string, error) {
-	config, err := loadConfigFile()
+	loadedConfig, err := loadConfigFile()
 	if err != nil {
 		return "", err
 	}
-	if encryptionKey := strings.TrimSpace(
-		config.ShareTokenEncryptionKey,
-	); encryptionKey != "" {
-		return encryptionKey, nil
+	// returns "" when encryption is disabled, which is what the bot does
+	return loadedConfig.getEffectiveEncryptionToken(), nil
+}
+
+type EncryptionKeyCandidate struct {
+	label string
+	key   string
+}
+
+func (candidate EncryptionKeyCandidate) ToTokenCipher() (*tools.ShareTokenCipher, error) {
+	tokenCipher, cipherErr := tools.NewShareTokenCipher(candidate.key)
+	if cipherErr != nil {
+		return nil, cipherErr
 	}
-	return strings.TrimSpace(config.TelegramBotSecret), nil
+	return tokenCipher, nil
+}
+func (candidate EncryptionKeyCandidate) GetKey() string {
+	return candidate.key
+}
+func (candidate EncryptionKeyCandidate) GetLabel() string {
+	return candidate.label
+}
+
+// LoadShareEncryptionKeyCandidates returns every key a blob from this config
+// could have been encrypted with, in priority order and deduplicated:
+//  1. whatever the bot would use right now
+//  2. telegram_bot_secret
+//  3. per-share token_encryption_key overrides
+//
+// Explicit keys are included even when encryption is currently disabled:
+// flipping enable_share_token_encryption to false does not invalidate blobs
+// that already went out over Telegram.
+func LoadShareEncryptionKeyCandidates() ([]EncryptionKeyCandidate, error) {
+	loadedConfig, err := loadConfigFile()
+	if err != nil {
+		return nil, err
+	}
+
+	keys := make([]EncryptionKeyCandidate, 0, 2+len(loadedConfig.ShareRequests))
+	seen := make(map[string]struct{}, cap(keys))
+	addCandidate := func(candidate EncryptionKeyCandidate) {
+		key := strings.TrimSpace(candidate.GetKey())
+		if key == "" {
+			return
+		}
+		if _, duplicate := seen[key]; duplicate {
+			return
+		}
+		seen[key] = struct{}{}
+		keys = append(keys, candidate)
+	}
+
+	effectiveTokenCandidate := EncryptionKeyCandidate{
+		key:   loadedConfig.getEffectiveEncryptionToken(),
+		label: "Effective Encryption Token",
+	}
+	addCandidate(effectiveTokenCandidate)
+
+	telegramBotTokenCandidate := EncryptionKeyCandidate{
+		key:   loadedConfig.TelegramBotSecret,
+		label: "Telegram Bot Token",
+	}
+	addCandidate(telegramBotTokenCandidate)
+
+	for i := range loadedConfig.ShareRequests {
+		shareRequest := loadedConfig.ShareRequests[i]
+		uniqueName := shareRequest.UniqueName
+		label := fmt.Sprintf("Key for share no. %d [%s]", i, uniqueName)
+		shareCandidate := EncryptionKeyCandidate{
+			key:   shareRequest.TokenEncryptionKey,
+			label: label,
+		}
+		addCandidate(shareCandidate)
+	}
+	return keys, nil
 }
 
 func loadConfigFile() (EditableConfig, error) {
