@@ -71,7 +71,6 @@ func (c *ShareTokenCipher) Encrypt(shareToken string) (string, error) {
 		base64.RawURLEncoding.EncodeToString(sealed), nil
 }
 
-// Decrypt reverses Encrypt.
 func (c *ShareTokenCipher) Decrypt(blob string) (string, error) {
 	if c == nil || c.aead == nil {
 		return "", errors.New("share token cipher is not initialised")
