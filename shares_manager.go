@@ -1,7 +1,6 @@
 package main
 
 import (
-	"errors"
 	"fmt"
 	"log"
 	"strings"
@@ -54,17 +53,17 @@ func (manager *ShareStateManager) LookupFreeShareState(
 ) (*ShareRoutineState, error) {
 	shareState := manager.lookupShareState(shareName)
 	if shareState == nil {
-		return nil, errors.New(fmt.Sprintf(
+		return nil, fmt.Errorf(
 			"share with name [%s] not found", shareName,
-		))
+		)
 	}
 	if shareState.GetIsLifecycleLockHeld() {
 		prettyShareState := shareState.GetPrettyShareStatus()
 		// TODO: reply that we're locked, as well as share state
-		return nil, errors.New(fmt.Sprintf(
+		return nil, fmt.Errorf(
 			"share [%s] is currently busy (%s), try again later",
 			shareName, prettyShareState,
-		))
+		)
 	}
 	return shareState, nil
 }

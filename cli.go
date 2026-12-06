@@ -217,7 +217,7 @@ func RunEncryptShareToken(ctx CLIContext) bool {
 	encryptedToken, err := tokenCipher.Encrypt(encryptOnlyArgValue)
 	if err != nil {
 		_, _ = fmt.Fprintf(ctx.stderr, "error: %v\n", err)
-		return true
+		return false
 	}
 	_, _ = fmt.Fprintln(ctx.stdout, encryptedToken)
 	return true
