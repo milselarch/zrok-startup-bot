@@ -48,9 +48,6 @@ list, empty whitelist) and then starts with nothing to manage.
 
 #### Example chatbot output:
 
-
-#### Example chatbot output
-
 ~~~
 zrok_startup_bot: 
 Bot started with 3 share configs.
@@ -81,8 +78,13 @@ zrok_startup_bot:
   Run On Start: true
 ~~~
 
-After which you can run `zrok2 access private vp1a3s6jrt0k` for example 
+After which you can run `zrok2 access private vp1a3s6jrt0k` 
+(following the share token printed in the example) 
 to open a port on your client machine to access your webserver.
+
+<img width="431" height="487" alt="Screenshot from 2026-12-07 20-51-54" src="https://github.com/user-attachments/assets/c40bbcc1-d2d1-4c93-b602-44b58bbd6dfc" />
+
+*Another example chatbot output screenshot (if share token encryption is enabled)*
 
 ### ⚠️ warning: existing shares (for current env) are deleted on startup
 
