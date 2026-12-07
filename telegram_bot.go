@@ -62,7 +62,6 @@ func (b *TelegramBot) handleListShares(msg *tgbotapi.Message) error {
 		uniqueShareName := sortedNames[nameIdx]
 		shareState := sharesManager.Shares[uniqueShareName]
 		shareMessage := shareState.GetMarkdownStateMessage()
-		fmt.Printf("SHARE_MSG %d: %s\n", nameIdx, shareMessage)
 		shareMessages = append(shareMessages, shareMessage)
 	}
 	return b.replyMarkdown(
@@ -125,11 +124,14 @@ func (b *TelegramBot) handleStop(msg *tgbotapi.Message) error {
 		))
 	}
 
-	defer shareState.Stop()
-	return b.replyTo(msg, fmt.Sprintf(
-		"Stop request initiated for share [%s]",
-		shareName,
-	))
+	if replyErr := b.replyTo(msg, fmt.Sprintf(
+		"Stop request initiated for share [%s]", shareName,
+	)); replyErr != nil {
+		return replyErr
+	}
+
+	go shareState.Stop()
+	return nil
 }
 
 func (b *TelegramBot) handleRestart(msg *tgbotapi.Message) error {

@@ -29,7 +29,7 @@ func runSharesManager(ctx CLIContext) bool {
 		return false
 	}
 
-	fmt.Println("Hello, World!")
+	log.Printf("Share manager started")
 	// load zrok root config info
 	zrokRoot, err := environment.LoadRoot()
 	if err != nil {

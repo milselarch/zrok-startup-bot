@@ -51,14 +51,22 @@ func (state *ShareRoutineState) GetShareName() string {
 	return state.Config.UniqueName
 }
 
-func (state *ShareRoutineState) GetPrettyShareStatus() string {
-	shareStatus := state.shareStateStatus
-	prettyShareStatus := formatting.UpperSnakeToCamel(string(shareStatus))
+func (state *ShareRoutineState) GetShareStatus() zrok_validators.ShareStateStatus {
+	state.mu.Lock()
+	defer state.mu.Unlock()
+	return state.shareStateStatus
+}
 
+func (state *ShareRoutineState) GetPrettyShareStatus() string {
+	state.mu.Lock()
+	defer state.mu.Unlock()
+	return state.prettyShareStatusLocked()
+}
+
+func (state *ShareRoutineState) prettyShareStatusLocked() string {
+	prettyShareStatus := formatting.UpperSnakeToCamel(string(state.shareStateStatus))
 	if state.isRestarting {
-		prettyShareStatus = fmt.Sprintf(
-			"Restarting - %s", prettyShareStatus,
-		)
+		prettyShareStatus = fmt.Sprintf("Restarting - %s", prettyShareStatus)
 	}
 	return prettyShareStatus
 }
@@ -103,10 +111,10 @@ func InitShareState(
 	}
 }
 
-func (state *ShareRoutineState) GetStateMessage() string {
+func (state *ShareRoutineState) GetPlainStateMessage() string {
 	state.mu.Lock()
 	defer state.mu.Unlock()
-	return state.ResolveShareTokenLocked()
+	return state.GetStateMessageLocked()
 }
 
 func (state *ShareRoutineState) GetStateMessageLocked() string {
@@ -121,13 +129,10 @@ func (state *ShareRoutineState) GetStateMessageLocked() string {
 		state.currentRunAttempt,
 		state.shareStateStatus,
 		state.ResolveShareTokenLocked(),
-		// state.ResolveShareToken(),
 		state.Config.Target,
 		state.Config.IsRunOnStart(),
 	)
-	// TODO: include share token and frontend endpoints if available
-	msg = strings.Trim(dedent.Dedent(msg), "\n")
-	return msg
+	return strings.Trim(dedent.Dedent(msg), "\n")
 }
 
 func (state *ShareRoutineState) GetMarkdownStateMessage() string {

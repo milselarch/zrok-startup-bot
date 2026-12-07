@@ -81,15 +81,7 @@ func runZrokAccessPrivate(
 	cmd.Stdout = stdout
 	cmd.Stderr = stderr
 
-	// redact the token (index 2 of the argv) before echoing the command
-	logArgs := make([]string, len(cmd.Args))
-	copy(logArgs, cmd.Args)
-	if len(logArgs) > 3 {
-		// TODO: add a flag to print actual share token?
-		logArgs[3] = "<REDACTED_SHARE_TOKEN>"
-	}
-
-	_, _ = fmt.Fprintf(cmd.Stderr, "executing:\n%q\n", logArgs)
+	_, _ = fmt.Fprintf(cmd.Stderr, "executing:\n%q\n", cmd.Args)
 	return cmd.Run()
 }
 
@@ -217,7 +209,7 @@ func RunEncryptShareToken(ctx CLIContext) bool {
 	encryptedToken, err := tokenCipher.Encrypt(encryptOnlyArgValue)
 	if err != nil {
 		_, _ = fmt.Fprintf(ctx.stderr, "error: %v\n", err)
-		return true
+		return false
 	}
 	_, _ = fmt.Fprintln(ctx.stdout, encryptedToken)
 	return true
