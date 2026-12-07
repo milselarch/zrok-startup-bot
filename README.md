@@ -23,7 +23,8 @@ even when using a chat whitelist.
 | A Telegram bot token | from [@BotFather](https://t.me/BotFather) |
 | Your Telegram **user ID** | goes into `chat_whitelist`, otherwise the bot ignores you |
 
-A zrok2 environment needs to be initialized, if it hasn't already been done so:
+A zrok2 environment needs to be initialized, if it hasn't already been done so:  
+
 ```bash 
 zrok2 enable <YOUR_ENABLE_TOKEN> 
 zrok2 status # should say enabled```
@@ -47,32 +48,38 @@ list, empty whitelist) and then starts with nothing to manage.
 
 #### Example chatbot output:
 
-#### 11:36 am — `zrok_startup_bot` - `Bot started with 3 share configs.`
-#### 11:36 am — **You** - `/list`
-#### 11:36 am — `zrok_startup_bot`
-```
-Share 'ssh-localhost':
-[attempt=1] routine started
-```
-#### 11:36 am — `zrok_startup_bot`
-> `/list`
-```
-Currently managing 3 shares:
 
-Share ollama
-[Run Attempt: 1]
-State: STARTING
-Share Token: 4kq9xr73mplv
-Target: 127.0.0.1:11434
-Run On Start: true
+#### Example chatbot output
 
-Share webserver
-[Run Attempt: 1]
-State: STARTING
-Share Token: vp1a3s6jrt0k
-Target: http://127.0.0.1:6006
-Run On Start: true
-```
+~~~
+zrok_startup_bot: 
+Bot started with 3 share configs.
+
+You: /list
+
+zrok_startup_bot:
+  Share 'ssh-localhost':
+  [attempt=1] routine started
+
+You: /list
+
+zrok_startup_bot:
+  Currently managing 3 shares:
+
+  Share ollama
+  [Run Attempt: 1]
+  State: STARTING
+  Share Token: 4kq9xr73mplv
+  Target: 127.0.0.1:11434
+  Run On Start: true
+
+  Share webserver
+  [Run Attempt: 1]
+  State: STARTING
+  Share Token: vp1a3s6jrt0k
+  Target: http://127.0.0.1:6006
+  Run On Start: true
+~~~
 
 After which you can run `zrok2 access private vp1a3s6jrt0k` for example 
 to open a port on your client machine to access your webserver.
@@ -95,10 +102,10 @@ and details like configs for specific share requests
 can be filled up by hand afterward like as follows: 
 
 ```yaml
-yaml version: 0.1.0 
+version: 0.1.0 
 telegram_bot_secret: "123456789:AAE...your-botfather-token"
 chat_whitelist:
-  123456789 # your Telegram user id 
+  - 123456789 # your Telegram user id 
 share_requests:
   - unique_name: ssh-box 
     backend_mode: tcpTunnel 
@@ -176,12 +183,11 @@ Adding a `enable_share_token_encryption` field to
 the config such as in: 
 
 ```yaml
-yaml version: 0.1.0
+version: 0.1.0
 telegram_bot_secret: "123456789:AAE...your-botfather-token"
 enable_share_token_encryption: true
 chat_whitelist:
-   123456789 # your Telegram user id 
-
+   123456789 # your Telegram user id
 ```
 
 will tell the telegram bot to encrypt private share access tokens 
@@ -221,7 +227,7 @@ to.
 ### code generation
 
 ```bash
-go generate ./... # regenerates zrok_validators/enums_valid.go``` 
+go generate ./... # regenerates zrok_validators/enums_valid.go
 ```
 
 CI fails if `go generate ./...` produces a diff, so regenerate and commit.
@@ -244,7 +250,7 @@ See [LICENSE](LICENSE).
 ## TODO:
 1. option to disable share cleanup on startup
 2. graceful exit + do auto cleanup on graceful exit
-4. test that the init command works
+3. test that the init command works
 
 ## DONE:
 1. command to start share
@@ -252,10 +258,10 @@ See [LICENSE](LICENSE).
 3. command to list shares
 4. `run_on_start` flag: shares with `run_on_start: false` are registered but not started on boot (start them with `/start <name>`)
 5. `gen-share-key` cli helper for generating an explicit share token encryption key
-4. command to get chat ID (`chat_details`)
-5. command to list shares
-6. only reply to whitelisted chat IDs
-7. command to restart share
-8. test that HTTP traffic works
-9. encrypted share token sharing
-10. build CLI to connect with encrypted tokens
+6. command to get chat ID (`chat_details`)
+7. command to list shares
+8. only reply to whitelisted chat IDs
+9. command to restart share
+10. test that HTTP traffic works
+11. encrypted share token sharing
+12. build CLI to connect with encrypted tokens
