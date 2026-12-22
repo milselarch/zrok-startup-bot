@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"strings"
 
 	"github.com/milselarch/zrok-startup-bot/pkg/config"
 	"github.com/milselarch/zrok-startup-bot/pkg/constants"
@@ -26,10 +27,23 @@ const cliUsage = `Usage:
 The key is derived from telegram_bot_secret in config.yml, so blobs are only
 readable on a host that can read that file.
 
+config flags (run, access-private, encrypt, decrypt):
+  --config PATH   use PATH as the config file
+  --no-config     do not load any config file
+
+The config file is looked up in this order:
+  1. --config PATH
+  2. $APP_CONFIG
+  3. ./config.yml, walking up from the current directory
+  4. $XDG_CONFIG_HOME/zrok-startup-bot/config.yml
+  5. config.yml next to the executable
+
 init flags:
   --dry-run   print the generated config instead of writing it
   --force     overwrite an existing config file
-  --output    config file path (default: config.yml)`
+  --output    config file path (default: the config file found by the search,
+              or config.yml in the current directory)
+  --config    alias for --output`
 
 type CLIContext struct {
 	subCommand CLISubCommandName
@@ -38,24 +52,11 @@ type CLIContext struct {
 	args       []string
 }
 
-func (context CLIContext) parseFlags(flags *flag.FlagSet) error {
-	flags.Usage = func() {
-		_, _ = fmt.Fprintln(context.stderr, cliUsage)
-		_, _ = fmt.Fprintln(context.stdout)
-	}
-	parseErr := flags.Parse(context.args)
-	return parseErr
-}
-
-func SpawnFlagsSet() *flag.FlagSet {
-	return flag.NewFlagSet("zrok-startup-bot", flag.ContinueOnError)
-}
-
-// parseSubCommandFlags is parseFlags for subcommands, which need the leading
-// subcommand name stripped before the flags are parsed.
+// parseSubCommandFlags is the flag parser for subcommands, which need the
+// leading subcommand name stripped before the flags are parsed.
 func (context CLIContext) parseSubCommandFlags(flags *flag.FlagSet) error {
 	flags.Usage = func() {
-		_, _ = fmt.Fprintln(context.stderr, cliUsage)
+		_, _ = fmt.Fprintf(context.stderr, "%s", cliUsage)
 		_, _ = fmt.Fprintln(context.stdout)
 	}
 	args := context.args
@@ -63,6 +64,79 @@ func (context CLIContext) parseSubCommandFlags(flags *flag.FlagSet) error {
 		args = args[1:]
 	}
 	return flags.Parse(args)
+}
+
+func SpawnFlagsSet() *flag.FlagSet {
+	return flag.NewFlagSet("zrok-startup-bot", flag.ContinueOnError)
+}
+
+// flagWasSet reports whether name was given on the command line (as opposed to
+// keeping its default value).
+func flagWasSet(flags *flag.FlagSet, name string) bool {
+	wasSet := false
+	flags.Visit(func(visited *flag.Flag) {
+		if visited.Name == name {
+			wasSet = true
+		}
+	})
+	return wasSet
+}
+
+// configFlags are the --config / --no-config flags shared by the subcommands
+// that read config.yml. They are parsed like any other subcommand flag, so they
+// have to be given before positional arguments:
+//
+//	zrok-startup-bot encrypt --config other.yml <SHARE_TOKEN>
+type configFlags struct {
+	path     *string
+	noConfig *bool
+}
+
+// registerConfigFlags adds --config and --no-config to flags.
+func registerConfigFlags(flags *flag.FlagSet) configFlags {
+	return configFlags{
+		path: flags.String(
+			"config", "",
+			"config file to use (default: $APP_CONFIG, config.yml walking up "+
+				"from the current directory, "+
+				"$XDG_CONFIG_HOME/zrok-startup-bot/config.yml, or config.yml "+
+				"next to the executable)",
+		),
+		noConfig: flags.Bool(
+			"no-config", false, "do not load any config file",
+		),
+	}
+}
+
+func (configFlags configFlags) pathValue() string {
+	if configFlags.path == nil {
+		return ""
+	}
+	return *configFlags.path
+}
+
+func (configFlags configFlags) noConfigValue() bool {
+	return configFlags.noConfig != nil && *configFlags.noConfig
+}
+
+// apply resolves the requested config file and records it for the config
+// package, so every later lookup in this process uses the same file.
+func (configFlags configFlags) apply() (config.ConfigLocation, error) {
+	location, err := config.ResolveConfigLocation(config.ResolveOptions{
+		FlagPath: configFlags.pathValue(),
+		NoConfig: configFlags.noConfigValue(),
+	})
+	if err != nil {
+		return config.ConfigLocation{}, err
+	}
+	config.SetConfigLocation(location)
+	return location, nil
+}
+
+// announceConfig reports which config file was selected. It writes to stderr so
+// stdout only ever carries subcommand output (tokens, keys, ...).
+func announceConfig(ctx CLIContext, location config.ConfigLocation) {
+	_, _ = fmt.Fprintf(ctx.stderr, "Config: %s\n", location.String())
 }
 
 // runZrokAccessPrivate execs zrok in the foreground so its logs and access
@@ -105,20 +179,33 @@ func RunGetVersion(ctx CLIContext) {
 
 func RunAccessPrivateShare(ctx CLIContext) bool {
 	flags := SpawnFlagsSet()
-	accessPrivateArgValue, argExists := tools.At(ctx.args, 1)
-	if !argExists {
-		_, _ = fmt.Fprintf(
-			ctx.stderr, "No share token / encrypted share token provided",
-		)
-		return false
-	}
-
 	zrokBinary := flags.String(
 		"zrok-bin", defaultZrokBinary, "zrok binary used by -access-private",
 	)
+	configFlags := registerConfigFlags(flags)
 	if ctx.parseSubCommandFlags(flags) != nil {
 		return false
 	}
+
+	// remaining args are the encrypted token plus anything destined for zrok
+	positionalArgs := flags.Args()
+	encryptedShareToken, argExists := tools.At(positionalArgs, 0)
+	if !argExists || strings.TrimSpace(encryptedShareToken) == "" {
+		_, _ = fmt.Fprintf(
+			ctx.stderr,
+			"No share token / encrypted share token provided\n\n%s\n",
+			cliUsage,
+		)
+		_, _ = fmt.Fprintln(ctx.stdout)
+		return false
+	}
+
+	configLocation, configErr := configFlags.apply()
+	if configErr != nil {
+		_, _ = fmt.Fprintf(ctx.stderr, "error: %v\n", configErr)
+		return false
+	}
+	announceConfig(ctx, configLocation)
 
 	encryptionKeyCandidates, err := config.LoadShareEncryptionKeyCandidates()
 	if err != nil {
@@ -126,7 +213,7 @@ func RunAccessPrivateShare(ctx CLIContext) bool {
 		return false
 	}
 
-	remaining := flags.Args()[1:]
+	remaining := positionalArgs[1:]
 	// Anything left over (optionally after a `--` terminator) is handed to zrok:
 	//   zrok-startup-bot access-private <BLOB> -- --bind 127.0.0.1:2222
 	if len(remaining) > 0 && remaining[0] == "--" {
@@ -144,7 +231,6 @@ func RunAccessPrivateShare(ctx CLIContext) bool {
 			continue
 		}
 
-		encryptedShareToken := accessPrivateArgValue
 		_shareToken, decryptErr := tokenCipher.Decrypt(encryptedShareToken)
 		if decryptErr != nil {
 			// handle decrypt subcommand
@@ -177,32 +263,30 @@ func RunAccessPrivateShare(ctx CLIContext) bool {
 func RunEncryptShareToken(ctx CLIContext) bool {
 	// TODO: pass in a specific share whose key we want to use
 	flags := SpawnFlagsSet()
-	encryptOnlyArgValue, argExists := tools.At(ctx.args, 1)
-	if !argExists {
-		_, _ = fmt.Fprintf(
-			ctx.stderr, "No share token / encrypted share token provided\n",
-		)
+	configFlags := registerConfigFlags(flags)
+	if parseErr := ctx.parseSubCommandFlags(flags); parseErr != nil {
 		return false
 	}
 
-	if ctx.parseFlags(flags) != nil {
+	encryptOnlyArgValue, argExists := tools.At(flags.Args(), 0)
+	if !argExists || strings.TrimSpace(encryptOnlyArgValue) == "" {
+		_, _ = fmt.Fprintf(
+			ctx.stderr, "Share token to encrypt not provided\n\n%s\n", cliUsage,
+		)
+		_, _ = fmt.Fprintln(ctx.stdout)
 		return false
 	}
-	if ctx.parseSubCommandFlags(flags) != nil {
+
+	configLocation, configErr := configFlags.apply()
+	if configErr != nil {
+		_, _ = fmt.Fprintf(ctx.stderr, "error: %v\n", configErr)
 		return false
 	}
+	announceConfig(ctx, configLocation)
 
 	tokenCipher, loadTokenCipherErr := loadTokenCipher()
 	if loadTokenCipherErr != nil {
 		_, _ = fmt.Fprintf(ctx.stderr, "error: %v\n", loadTokenCipherErr)
-		return false
-	}
-	if encryptOnlyArgValue == "" {
-		_, _ = fmt.Fprintf(
-			ctx.stderr, "Share token to encrypt not provided\n",
-		)
-		_, _ = fmt.Fprintf(ctx.stderr, cliUsage)
-		_, _ = fmt.Fprintln(ctx.stdout)
 		return false
 	}
 
@@ -218,29 +302,26 @@ func RunEncryptShareToken(ctx CLIContext) bool {
 func RunDecryptShareToken(ctx CLIContext) bool {
 	// TODO: pass in a specific share whose key we want to use
 	flags := SpawnFlagsSet()
-	decryptOnlyArgValue, argExists := tools.At(ctx.args, 1)
-	if !argExists {
-		_, _ = fmt.Fprintf(
-			ctx.stderr, "No encrypted share token provided",
-		)
+	configFlags := registerConfigFlags(flags)
+	if parseErr := ctx.parseSubCommandFlags(flags); parseErr != nil {
 		return false
 	}
 
-	if ctx.parseFlags(flags) != nil {
-		return false
-	}
-	if ctx.parseSubCommandFlags(flags) != nil {
-		return false
-	}
-
-	if decryptOnlyArgValue == "" {
+	decryptOnlyArgValue, argExists := tools.At(flags.Args(), 0)
+	if !argExists || strings.TrimSpace(decryptOnlyArgValue) == "" {
 		_, _ = fmt.Fprintf(
-			ctx.stderr, "Encrypted share token not provided",
+			ctx.stderr, "Encrypted share token not provided\n\n%s\n", cliUsage,
 		)
-		_, _ = fmt.Fprintf(ctx.stderr, cliUsage)
 		_, _ = fmt.Fprintln(ctx.stdout)
 		return false
 	}
+
+	configLocation, configErr := configFlags.apply()
+	if configErr != nil {
+		_, _ = fmt.Fprintf(ctx.stderr, "error: %v\n", configErr)
+		return false
+	}
+	announceConfig(ctx, configLocation)
 
 	tokenCipher, loadTokenCipherErr := loadTokenCipher()
 	if loadTokenCipherErr != nil {
@@ -248,8 +329,7 @@ func RunDecryptShareToken(ctx CLIContext) bool {
 		return false
 	}
 
-	encryptedShareToken := decryptOnlyArgValue
-	shareToken, decryptErr := tokenCipher.Decrypt(encryptedShareToken)
+	shareToken, decryptErr := tokenCipher.Decrypt(decryptOnlyArgValue)
 	if decryptErr != nil {
 		// handle decrypt subcommand
 		_, _ = fmt.Fprintf(ctx.stderr, "error: %v\n", decryptErr)
@@ -275,7 +355,9 @@ func RunGenerateShareKey(ctx CLIContext) bool {
 }
 
 // RunInitConfig interactively creates a new config file, or prints it when
-// --dry-run is supplied.
+// --dry-run is supplied. The default output is whatever config file the search
+// path currently resolves to, so `init --force` overwrites the config that
+// `run` would actually load.
 func RunInitConfig(ctx CLIContext) bool {
 	flags := SpawnFlagsSet()
 	dryRun := flags.Bool(
@@ -285,8 +367,19 @@ func RunInitConfig(ctx CLIContext) bool {
 	force := flags.Bool(
 		"force", false, "overwrite the config file if it already exists",
 	)
+	defaultOutputPath := constants.ConfigPath
+	foundLocation, foundErr := config.ActiveConfigLocation()
+	if foundErr == nil && !foundLocation.Disabled && !foundLocation.Fallback {
+		defaultOutputPath = foundLocation.Path
+	}
 	outputPath := flags.String(
-		"output", constants.ConfigPath, "path of the config file to write",
+		"output", defaultOutputPath, "path of the config file to write",
+	)
+	configPathFlag := flags.String(
+		"config", "", "alias for --output (the config file to write)",
+	)
+	noConfig := flags.Bool(
+		"no-config", false, "do not use any existing config file",
 	)
 	if parseErr := ctx.parseSubCommandFlags(flags); parseErr != nil {
 		return false
@@ -298,6 +391,27 @@ func RunInitConfig(ctx CLIContext) bool {
 		)
 		_, _ = fmt.Fprintln(ctx.stdout)
 		return false
+	}
+	if *noConfig {
+		_, _ = fmt.Fprintf(
+			ctx.stderr, "error: --no-config cannot be used with init\n",
+		)
+		_, _ = fmt.Fprintf(ctx.stderr, "%s\n", cliUsage)
+		_, _ = fmt.Fprintln(ctx.stdout)
+		return false
+	}
+
+	configFlagValue := strings.TrimSpace(*configPathFlag)
+	if configFlagValue != "" {
+		if flagWasSet(flags, "output") && *outputPath != configFlagValue {
+			_, _ = fmt.Fprintf(
+				ctx.stderr,
+				"error: --config and --output disagree (%q vs %q)\n",
+				configFlagValue, *outputPath,
+			)
+			return false
+		}
+		*outputPath = configFlagValue
 	}
 
 	wizardErr := config.RunInitWizard(config.InitWizardOptions{

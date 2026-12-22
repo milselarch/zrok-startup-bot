@@ -40,11 +40,42 @@ zrok2 status # should say enabled```
    (see the `minimal working config.yml` section below)
 4. run the bot - `./zrok-startup-bot run`
 
-`run` must be started **from the directory that contains `config.yml`** — the
-path is the hardcoded relative `config.yml` (TODO: add a `--config` flag)
+### Which config file is used
 
-If `config.yml` is missing, `run` silently writes a default one (empty share
-list, empty whitelist) and then starts with nothing to manage.
+Every subcommand that reads the config (`run`, `access-private`, `encrypt`,
+`decrypt`) accepts the same two flags:
+
+```bash
+./zrok-startup-bot run --config /etc/zrok-startup-bot/config.yml
+./zrok-startup-bot encrypt --config other.yml <SHARE_TOKEN>
+./zrok-startup-bot decrypt --no-config <ENCRYPTED_SHARE_TOKEN>  # never loads a config
+```
+
+The config file is searched for in this order (first hit wins):
+
+| # | source | notes |
+| --- | --- | --- |
+| 1 | `--config PATH` / `--no-config` | `--no-config` turns config loading off; the two are mutually exclusive |
+| 2 | `$APP_CONFIG` | an explicit path, e.g. `APP_CONFIG=/etc/zsb/config.yml` |
+| 3 | `./config.yml`, walking **up** from the cwd | so `run` works from a subdirectory of the project |
+| 4 | `$XDG_CONFIG_HOME/zrok-startup-bot/config.yml` | falls back to `~/.config` when `XDG_CONFIG_HOME` is unset |
+| 5 | `config.yml` next to the executable | handy for a self-contained install |
+
+Config flags are normal Go flags, so they must come **before** positional
+arguments (`encrypt --config alt.yml <TOKEN>`, not `encrypt <TOKEN> --config ...`).
+
+`--config` and `$APP_CONFIG` are taken literally: a missing file is an error
+rather than being created. Only when *nothing* is found does `run` keep its
+historical behaviour of writing a default `config.yml` in the current directory
+(empty share list, empty whitelist) and starting with nothing to manage.
+
+`init` writes to the config file the search resolves to (so `init --force`
+updates the config `run` would load); `--output PATH` or its alias
+`--config PATH` picks a different path.
+
+The selected config file is reported on stderr, e.g.
+`Config: /home/me/proj/config.yml (from config.yml in the current directory or a parent)`,
+and `run` logs it as well.
 
 #### Example chatbot output:
 
@@ -267,3 +298,5 @@ See [LICENSE](LICENSE).
 10. test that HTTP traffic works
 11. encrypted share token sharing
 12. build CLI to connect with encrypted tokens
+13. `--config` / `--no-config` flags plus `$APP_CONFIG`, walk-up, XDG and
+    exe-relative config file lookup
