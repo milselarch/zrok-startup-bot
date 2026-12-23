@@ -31,18 +31,25 @@ config flags (run, access-private, encrypt, decrypt):
   --config PATH   use PATH as the config file
   --no-config     do not load any config file
 
-The config file is looked up in this order:
+The bot (run) looks for its config file in this order:
   1. --config PATH
-  2. $APP_CONFIG
-  3. ./config.yml, walking up from the current directory
-  4. $XDG_CONFIG_HOME/zrok-startup-bot/config.yml
-  5. config.yml next to the executable
+  2. $ZROK_STARTUP_BOT_CONFIG
+  3. ./.config.yml (dev builds only)
+  4. /etc/zrok-startup-bot/config.yml
+  5. <user config dir>/zrok-startup-bot/config.yml
+  6. config.yml next to the executable
+
+The other subcommands that read config.yml stop after step 3: they never pick
+up the system-wide /etc/zrok-startup-bot/config.yml.
+
+Nothing is created implicitly; if no config file is found every probed path is
+listed and the command exits non-zero.
 
 init flags:
   --dry-run   print the generated config instead of writing it
   --force     overwrite an existing config file
   --output    config file path (default: the config file found by the search,
-              or config.yml in the current directory)
+              otherwise the per-user config directory)
   --config    alias for --output`
 
 type CLIContext struct {
@@ -97,10 +104,10 @@ func registerConfigFlags(flags *flag.FlagSet) configFlags {
 	return configFlags{
 		path: flags.String(
 			"config", "",
-			"config file to use (default: $APP_CONFIG, config.yml walking up "+
-				"from the current directory, "+
-				"$XDG_CONFIG_HOME/zrok-startup-bot/config.yml, or config.yml "+
-				"next to the executable)",
+			"config file to use (default: $ZROK_STARTUP_BOT_CONFIG, "+
+				"./.config.yml for dev builds, "+
+				"/etc/zrok-startup-bot/config.yml for run, the user config "+
+				"dir, or config.yml next to the executable)",
 		),
 		noConfig: flags.Bool(
 			"no-config", false, "do not load any config file",
@@ -121,10 +128,13 @@ func (configFlags configFlags) noConfigValue() bool {
 
 // apply resolves the requested config file and records it for the config
 // package, so every later lookup in this process uses the same file.
-func (configFlags configFlags) apply() (config.ConfigLocation, error) {
+func (configFlags configFlags) apply(
+	usage config.ConfigUsage,
+) (config.ConfigLocation, error) {
 	location, err := config.ResolveConfigLocation(config.ResolveOptions{
 		FlagPath: configFlags.pathValue(),
 		NoConfig: configFlags.noConfigValue(),
+		Usage:    usage,
 	})
 	if err != nil {
 		return config.ConfigLocation{}, err
@@ -200,7 +210,7 @@ func RunAccessPrivateShare(ctx CLIContext) bool {
 		return false
 	}
 
-	configLocation, configErr := configFlags.apply()
+	configLocation, configErr := configFlags.apply(config.ConfigUsageCLI)
 	if configErr != nil {
 		_, _ = fmt.Fprintf(ctx.stderr, "error: %v\n", configErr)
 		return false
@@ -277,7 +287,7 @@ func RunEncryptShareToken(ctx CLIContext) bool {
 		return false
 	}
 
-	configLocation, configErr := configFlags.apply()
+	configLocation, configErr := configFlags.apply(config.ConfigUsageCLI)
 	if configErr != nil {
 		_, _ = fmt.Fprintf(ctx.stderr, "error: %v\n", configErr)
 		return false
@@ -316,7 +326,7 @@ func RunDecryptShareToken(ctx CLIContext) bool {
 		return false
 	}
 
-	configLocation, configErr := configFlags.apply()
+	configLocation, configErr := configFlags.apply(config.ConfigUsageCLI)
 	if configErr != nil {
 		_, _ = fmt.Fprintf(ctx.stderr, "error: %v\n", configErr)
 		return false
@@ -357,7 +367,8 @@ func RunGenerateShareKey(ctx CLIContext) bool {
 // RunInitConfig interactively creates a new config file, or prints it when
 // --dry-run is supplied. The default output is whatever config file the search
 // path currently resolves to, so `init --force` overwrites the config that
-// `run` would actually load.
+// `run` would actually load; a fresh install writes to
+// <user config dir>/zrok-startup-bot/config.yml.
 func RunInitConfig(ctx CLIContext) bool {
 	flags := SpawnFlagsSet()
 	dryRun := flags.Bool(
@@ -367,13 +378,9 @@ func RunInitConfig(ctx CLIContext) bool {
 	force := flags.Bool(
 		"force", false, "overwrite the config file if it already exists",
 	)
-	defaultOutputPath := constants.ConfigPath
-	foundLocation, foundErr := config.ActiveConfigLocation()
-	if foundErr == nil && !foundLocation.Disabled && !foundLocation.Fallback {
-		defaultOutputPath = foundLocation.Path
-	}
 	outputPath := flags.String(
-		"output", defaultOutputPath, "path of the config file to write",
+		"output", config.DefaultInitOutputPath(),
+		"path of the config file to write",
 	)
 	configPathFlag := flags.String(
 		"config", "", "alias for --output (the config file to write)",

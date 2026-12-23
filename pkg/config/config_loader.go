@@ -3,7 +3,6 @@ package config
 import (
 	"errors"
 	"fmt"
-	"log"
 	"os"
 	"strings"
 
@@ -304,10 +303,8 @@ func LoadConfigFileWithLocation() (EditableConfig, ConfigLocation, error) {
 	return config, location, nil
 }
 
-// InitializeConfig loads the config file used by the bot. When no config file
-// was found anywhere in the search path, an empty one is created at the
-// fallback location (./config.yml) as before. Explicitly requested config files
-// (--config / $APP_CONFIG) are never created silently.
+// InitializeConfig loads the config file used by the bot. A missing config file
+// is always an error; nothing is ever created implicitly (`init` does that).
 func InitializeConfig() (EditableConfig, error) {
 	location, err := ActiveConfigLocation()
 	if err != nil {
@@ -319,30 +316,17 @@ func InitializeConfig() (EditableConfig, error) {
 
 	configFile, readErr := os.ReadFile(location.Path)
 	if readErr != nil {
-		if !errors.Is(readErr, os.ErrNotExist) {
-			// some other read error (permissions, I/O, etc.)
-			return EditableConfig{}, fmt.Errorf(
-				"read %s (%s): %w", location.Path, location.Describe(), readErr,
-			)
-		}
-		if !location.Fallback {
+		if errors.Is(readErr, os.ErrNotExist) {
 			return EditableConfig{}, fmt.Errorf(
 				"%s (%s) does not exist; create it with "+
 					"`zrok-startup-bot init --output %s`",
 				location.Path, location.Describe(), location.Path,
 			)
 		}
-		// not initialized yet: write an empty config so there is a file to edit
-		log.Printf("%s does not exist", location.Path)
-		defaultConfig := GenerateNewConfig()
-		configFile, err = yaml.Marshal(defaultConfig)
-		if err != nil {
-			return EditableConfig{}, err
-		}
-		if writeErr := os.WriteFile(location.Path, configFile, 0644); writeErr != nil {
-			return EditableConfig{}, writeErr
-		}
-		log.Printf("created default at %s", location.Path)
+		// some other read error (permissions, I/O, etc.)
+		return EditableConfig{}, fmt.Errorf(
+			"read %s (%s): %w", location.Path, location.Describe(), readErr,
+		)
 	}
 
 	var _config EditableConfig

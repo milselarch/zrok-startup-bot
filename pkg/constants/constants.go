@@ -2,12 +2,22 @@ package constants
 
 const CurrentVersion string = "1.1.1"
 
-// ConfigPath is the file name looked for by the config file search.
+// ConfigPath is the config file name used in the system-wide, per-user and
+// executable-relative locations.
 const ConfigPath string = "config.yml"
 
-// ConfigPathEnvVar holds an explicit path to the config file, taking
-// precedence over the config file search (but not over --config).
-const ConfigPathEnvVar string = "APP_CONFIG"
+// DevConfigPath is the config file name honoured in the current directory, and
+// only by dev builds (see config.IsDevBuild).
+const DevConfigPath string = ".config.yml"
 
-// AppConfigDirName is the per-application directory under $XDG_CONFIG_HOME.
+// ConfigPathEnvVar holds an explicit path to the config file. It takes
+// precedence over the config file search, but not over --config.
+const ConfigPathEnvVar string = "ZROK_STARTUP_BOT_CONFIG"
+
+// AppConfigDirName is the per-application directory under os.UserConfigDir()
+// (i.e. $XDG_CONFIG_HOME on Linux) and under /etc for the system-wide config.
 const AppConfigDirName string = "zrok-startup-bot"
+
+// SystemConfigDir is only consulted by the bot itself (`run`), not by the
+// helper subcommands.
+const SystemConfigDir string = "/etc/" + AppConfigDirName

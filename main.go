@@ -29,7 +29,7 @@ func runSharesManager(ctx CLIContext) bool {
 		return false
 	}
 
-	configLocation, configErr := configFlags.apply()
+	configLocation, configErr := configFlags.apply(config.ConfigUsageBot)
 	if configErr != nil {
 		_, _ = fmt.Fprintf(ctx.stderr, "error: %v\n", configErr)
 		return false

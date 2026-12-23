@@ -1,124 +1,248 @@
 package config
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/milselarch/zrok-startup-bot/pkg/constants"
 )
 
-// fakeEnv builds ResolveOptions that only see the temporary tree of the test.
-func fakeEnv(
-	t *testing.T, cwd string, env map[string]string,
-) ResolveOptions {
-	t.Helper()
-	return ResolveOptions{
-		CWD: cwd,
-		LookupEnv: func(key string) (string, bool) {
-			value, found := env[key]
-			return value, found
-		},
-		UserConfigDir: func() (string, error) {
-			return filepath.Join(cwd, "xdg-does-not-exist"), nil
-		},
-		Executable: func() (string, error) {
-			return filepath.Join(cwd, "bin", "zrok-startup-bot"), nil
-		},
-	}
-}
+const (
+	testCWD     = "/work/project"
+	testHomeDir = "/home/tester/.config"
+	testExeDir  = "/opt/zrok-startup-bot/bin"
+)
 
-func writeConfig(t *testing.T, path string) {
-	t.Helper()
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		t.Fatalf("mkdir %s: %v", filepath.Dir(path), err)
-	}
-	if err := os.WriteFile(path, []byte("version: 0.0.0\n"), 0o600); err != nil {
-		t.Fatalf("write %s: %v", path, err)
-	}
-}
-
-func TestResolveConfigLocationPrecedence(t *testing.T) {
-	root := t.TempDir()
-	cwd := filepath.Join(root, "project", "nested")
-	if err := os.MkdirAll(cwd, 0o755); err != nil {
-		t.Fatalf("mkdir cwd: %v", err)
-	}
-
-	flagPath := filepath.Join(root, "from-flag.yml")
-	envPath := filepath.Join(root, "from-env.yml")
-	cwdPath := filepath.Join(cwd, constants.ConfigPath)
-	parentPath := filepath.Join(root, "project", constants.ConfigPath)
-	xdgPath := filepath.Join(
-		root, "xdg", constants.AppConfigDirName, constants.ConfigPath,
+var (
+	testDevPath    = filepath.Join(testCWD, constants.DevConfigPath)
+	testEnvPath    = "/work/secrets/bot-config.yml"
+	testFlagPath   = "/work/secrets/flag-config.yml"
+	testSystemPath = filepath.Join(
+		constants.SystemConfigDir, constants.ConfigPath,
 	)
-	exePath := filepath.Join(root, "bin", constants.ConfigPath)
+	testUserPath = filepath.Join(
+		testHomeDir, constants.AppConfigDirName, constants.ConfigPath,
+	)
+	testExePath = filepath.Join(testExeDir, constants.ConfigPath)
+)
 
-	writeConfig(t, flagPath)
-	writeConfig(t, envPath)
-	writeConfig(t, cwdPath)
-	writeConfig(t, parentPath)
-	writeConfig(t, xdgPath)
-	writeConfig(t, exePath)
+// fakeFilesystem is a Stat implementation backed by a path set, so the tests can
+// exercise /etc without touching the host.
+type fakeFilesystem map[string]bool // path -> is directory
 
-	xdgUserConfigDir := func() (string, error) {
-		return filepath.Join(root, "xdg"), nil
-	}
-	exeAt := func(dir string) func() (string, error) {
-		return func() (string, error) {
-			return filepath.Join(root, dir, "zrok-startup-bot"), nil
+func (fakeFS fakeFilesystem) Stat(path string) (os.FileInfo, error) {
+	isDir, found := fakeFS[filepath.Clean(path)]
+	if !found {
+		return nil, &os.PathError{
+			Op: "stat", Path: path, Err: os.ErrNotExist,
 		}
+	}
+	return fakeFileInfo{name: filepath.Base(path), dir: isDir}, nil
+}
+
+type fakeFileInfo struct {
+	name string
+	dir  bool
+}
+
+func (fileInfo fakeFileInfo) Name() string { return fileInfo.name }
+func (fileInfo fakeFileInfo) Size() int64  { return 0 }
+func (fileInfo fakeFileInfo) Mode() os.FileMode {
+	if fileInfo.dir {
+		return os.ModeDir | 0o755
+	}
+	return 0o600
+}
+func (fileInfo fakeFileInfo) ModTime() time.Time { return time.Time{} }
+func (fileInfo fakeFileInfo) IsDir() bool        { return fileInfo.dir }
+func (fileInfo fakeFileInfo) Sys() any           { return nil }
+
+// resolveFixture describes one fake environment for ResolveConfigLocation.
+type resolveFixture struct {
+	existing      []string
+	directories   []string
+	envPath       string
+	envSet        bool
+	devBuild      bool
+	usage         ConfigUsage
+	flagPath      string
+	noConfig      bool
+	noUserConfig  bool
+	noExecutable  bool
+	userConfigDir string
+	exePath       string
+}
+
+func (fixture resolveFixture) options() ResolveOptions {
+	fakeFS := fakeFilesystem{}
+	for _, path := range fixture.existing {
+		fakeFS[filepath.Clean(path)] = false
+	}
+	for _, path := range fixture.directories {
+		fakeFS[filepath.Clean(path)] = true
+	}
+	userConfigDir := fixture.userConfigDir
+	if userConfigDir == "" {
+		userConfigDir = testHomeDir
+	}
+	exePath := fixture.exePath
+	if exePath == "" {
+		exePath = filepath.Join(testExeDir, "zrok-startup-bot")
+	}
+	options := ResolveOptions{
+		CWD:      testCWD,
+		Usage:    fixture.usage,
+		FlagPath: fixture.flagPath,
+		NoConfig: fixture.noConfig,
+		LookupEnv: func(key string) (string, bool) {
+			if key != constants.ConfigPathEnvVar {
+				return "", false
+			}
+			return fixture.envPath, fixture.envSet
+		},
+		Stat:     fakeFS.Stat,
+		DevBuild: func() bool { return fixture.devBuild },
+	}
+	if !fixture.noUserConfig {
+		options.UserConfigDir = func() (string, error) {
+			return userConfigDir, nil
+		}
+	} else {
+		options.UserConfigDir = func() (string, error) {
+			return "", errors.New("no user config dir")
+		}
+	}
+	if !fixture.noExecutable {
+		options.Executable = func() (string, error) {
+			return exePath, nil
+		}
+	} else {
+		options.Executable = func() (string, error) {
+			return "", errors.New("no executable path")
+		}
+	}
+	return options
+}
+
+func TestResolveConfigLocationOrder(t *testing.T) {
+	allLocations := []string{
+		testDevPath, testEnvPath, testFlagPath, testSystemPath, testUserPath,
+		testExePath,
 	}
 
 	testCases := []struct {
-		name          string
-		options       ResolveOptions
-		env           map[string]string
-		wantPath      string
-		wantSource    ConfigSource
-		wantExplicit  bool
-		wantFallback  bool
-		wantDisabled  bool
-		wantErrorText string
+		name         string
+		fixture      resolveFixture
+		wantPath     string
+		wantSource   ConfigSource
+		wantExplicit bool
 	}{
 		{
-			name:         "flag wins over everything",
-			options:      ResolveOptions{FlagPath: flagPath},
-			env:          map[string]string{constants.ConfigPathEnvVar: envPath},
-			wantPath:     flagPath,
+			name: "bot: --config beats everything",
+			fixture: resolveFixture{
+				usage:    ConfigUsageBot,
+				flagPath: testFlagPath,
+				envPath:  testEnvPath,
+				envSet:   true,
+				devBuild: true,
+				existing: allLocations,
+			},
+			wantPath:     testFlagPath,
 			wantSource:   ConfigSourceFlag,
 			wantExplicit: true,
 		},
 		{
-			name:         "env wins over the search",
-			options:      ResolveOptions{},
-			env:          map[string]string{constants.ConfigPathEnvVar: envPath},
-			wantPath:     envPath,
+			name: "bot: env beats the search path",
+			fixture: resolveFixture{
+				usage:    ConfigUsageBot,
+				envPath:  testEnvPath,
+				envSet:   true,
+				devBuild: true,
+				existing: allLocations,
+			},
+			wantPath:     testEnvPath,
 			wantSource:   ConfigSourceEnv,
 			wantExplicit: true,
 		},
 		{
-			name:       "cwd is searched before parents",
-			options:    ResolveOptions{},
-			env:        map[string]string{},
-			wantPath:   cwdPath,
-			wantSource: ConfigSourceSearch,
+			name: "bot: dev build prefers ./.config.yml over /etc",
+			fixture: resolveFixture{
+				usage:    ConfigUsageBot,
+				devBuild: true,
+				existing: allLocations,
+			},
+			wantPath:   testDevPath,
+			wantSource: ConfigSourceDevWorkingDir,
+		},
+		{
+			name: "bot: release build skips ./.config.yml",
+			fixture: resolveFixture{
+				usage:    ConfigUsageBot,
+				devBuild: false,
+				existing: allLocations,
+			},
+			wantPath:   testSystemPath,
+			wantSource: ConfigSourceSystem,
+		},
+		{
+			name: "bot: user config dir when /etc is missing",
+			fixture: resolveFixture{
+				usage:    ConfigUsageBot,
+				devBuild: false,
+				existing: []string{testUserPath, testExePath},
+			},
+			wantPath:   testUserPath,
+			wantSource: ConfigSourceUserConfigDir,
+		},
+		{
+			name: "bot: executable relative is the last resort",
+			fixture: resolveFixture{
+				usage:    ConfigUsageBot,
+				devBuild: false,
+				existing: []string{testExePath},
+			},
+			wantPath:   testExePath,
+			wantSource: ConfigSourceExecutable,
+		},
+		{
+			name: "cli: /etc is never used",
+			fixture: resolveFixture{
+				usage:    ConfigUsageCLI,
+				devBuild: false,
+				existing: allLocations,
+			},
+			wantPath:   testUserPath,
+			wantSource: ConfigSourceUserConfigDir,
+		},
+		{
+			name: "cli: dev build uses ./.config.yml",
+			fixture: resolveFixture{
+				usage:    ConfigUsageCLI,
+				devBuild: true,
+				existing: allLocations,
+			},
+			wantPath:   testDevPath,
+			wantSource: ConfigSourceDevWorkingDir,
+		},
+		{
+			name: "cli: executable relative fallback",
+			fixture: resolveFixture{
+				usage:    ConfigUsageCLI,
+				devBuild: true,
+				existing: []string{testExePath},
+			},
+			wantPath:   testExePath,
+			wantSource: ConfigSourceExecutable,
 		},
 	}
 
 	for _, testCase := range testCases {
 		t.Run(testCase.name, func(t *testing.T) {
-			options := testCase.options
-			options.CWD = cwd
-			options.LookupEnv = func(key string) (string, bool) {
-				value, found := testCase.env[key]
-				return value, found
-			}
-			options.UserConfigDir = xdgUserConfigDir
-			options.Executable = exeAt("bin")
-
-			location, err := ResolveConfigLocation(options)
+			location, err := ResolveConfigLocation(testCase.fixture.options())
 			if err != nil {
 				t.Fatalf("unexpected error: %v", err)
 			}
@@ -136,98 +260,129 @@ func TestResolveConfigLocationPrecedence(t *testing.T) {
 					location.Explicit, testCase.wantExplicit,
 				)
 			}
+			if location.Usage != testCase.fixture.usage {
+				t.Errorf(
+					"usage = %v, want %v",
+					location.Usage, testCase.fixture.usage,
+				)
+			}
+		})
+	}
+}
+
+func TestResolveConfigLocationEnvMustExist(t *testing.T) {
+	missingPath := "/work/secrets/missing.yml"
+	_, err := ResolveConfigLocation(resolveFixture{
+		usage:    ConfigUsageBot,
+		envPath:  missingPath,
+		envSet:   true,
+		devBuild: true,
+		// every other location exists: a set-but-missing env path must still fail
+		existing: []string{testDevPath, testSystemPath, testUserPath},
+	}.options())
+	if err == nil {
+		t.Fatal("expected an error for a set-but-missing " + constants.ConfigPathEnvVar)
+	}
+	var notFoundError *ConfigNotFoundError
+	if errors.As(err, &notFoundError) {
+		t.Errorf("expected the env path error, got %v", notFoundError)
+	}
+	for _, expected := range []string{constants.ConfigPathEnvVar, missingPath} {
+		if !strings.Contains(err.Error(), expected) {
+			t.Errorf("error %q should mention %q", err, expected)
+		}
+	}
+}
+
+func TestResolveConfigLocationNotFound(t *testing.T) {
+	testCases := []struct {
+		name           string
+		usage          ConfigUsage
+		devBuild       bool
+		wantProbedPath []string
+	}{
+		{
+			name:     "bot probes all four locations",
+			usage:    ConfigUsageBot,
+			devBuild: true,
+			wantProbedPath: []string{
+				testDevPath, testSystemPath, testUserPath, testExePath,
+			},
+		},
+		{
+			name:     "release bot skips the working directory",
+			usage:    ConfigUsageBot,
+			devBuild: false,
+			wantProbedPath: []string{
+				testSystemPath, testUserPath, testExePath,
+			},
+		},
+		{
+			name:     "cli probes three locations",
+			usage:    ConfigUsageCLI,
+			devBuild: true,
+			wantProbedPath: []string{
+				testDevPath, testUserPath, testExePath,
+			},
+		},
+	}
+
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			_, err := ResolveConfigLocation(resolveFixture{
+				usage:    testCase.usage,
+				devBuild: testCase.devBuild,
+			}.options())
+			if err == nil {
+				t.Fatal("expected a not-found error")
+			}
+			var notFoundError *ConfigNotFoundError
+			if !errors.As(err, &notFoundError) {
+				t.Fatalf("error = %v, want *ConfigNotFoundError", err)
+			}
+			if notFoundError.Usage != testCase.usage {
+				t.Errorf(
+					"usage = %v, want %v", notFoundError.Usage, testCase.usage,
+				)
+			}
+			if len(notFoundError.ProbedPaths) != len(testCase.wantProbedPath) {
+				t.Fatalf(
+					"probed = %v, want %v",
+					notFoundError.ProbedPaths, testCase.wantProbedPath,
+				)
+			}
+			for i, probedPath := range notFoundError.ProbedPaths {
+				if probedPath != testCase.wantProbedPath[i] {
+					t.Errorf(
+						"probed[%d] = %q, want %q",
+						i, probedPath, testCase.wantProbedPath[i],
+					)
+				}
+				if !strings.Contains(err.Error(), probedPath) {
+					t.Errorf("error %q should name the probed path %q", err, probedPath)
+				}
+			}
+			if !strings.Contains(err.Error(), "zrok-startup-bot init") {
+				t.Errorf("error %q should point at the init subcommand", err)
+			}
 		})
 	}
 
-	t.Run("walk up finds the parent config", func(t *testing.T) {
-		if removeErr := os.Remove(cwdPath); removeErr != nil {
-			t.Fatalf("remove cwd config: %v", removeErr)
+	t.Run("skipped user config dir is not reported", func(t *testing.T) {
+		_, err := ResolveConfigLocation(resolveFixture{
+			usage:        ConfigUsageCLI,
+			devBuild:     false,
+			noUserConfig: true,
+		}.options())
+		var notFoundError *ConfigNotFoundError
+		if !errors.As(err, &notFoundError) {
+			t.Fatalf("error = %v, want *ConfigNotFoundError", err)
 		}
-		options := ResolveOptions{
-			CWD:           cwd,
-			LookupEnv:     func(string) (string, bool) { return "", false },
-			UserConfigDir: xdgUserConfigDir,
-			Executable:    exeAt("bin"),
-		}
-		location, err := ResolveConfigLocation(options)
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
-		if location.Path != parentPath {
-			t.Errorf("path = %q, want %q", location.Path, parentPath)
-		}
-		if location.Source != ConfigSourceSearch {
-			t.Errorf("source = %v, want %v", location.Source, ConfigSourceSearch)
-		}
-	})
-
-	t.Run("xdg is used when the search finds nothing", func(t *testing.T) {
-		if removeErr := os.Remove(parentPath); removeErr != nil {
-			t.Fatalf("remove parent config: %v", removeErr)
-		}
-		options := ResolveOptions{
-			CWD:           cwd,
-			LookupEnv:     func(string) (string, bool) { return "", false },
-			UserConfigDir: xdgUserConfigDir,
-			Executable:    exeAt("bin"),
-		}
-		location, err := ResolveConfigLocation(options)
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
-		if location.Path != xdgPath {
-			t.Errorf("path = %q, want %q", location.Path, xdgPath)
-		}
-		if location.Source != ConfigSourceXDG {
-			t.Errorf("source = %v, want %v", location.Source, ConfigSourceXDG)
-		}
-	})
-
-	t.Run("exe relative is the last resort", func(t *testing.T) {
-		if removeErr := os.Remove(xdgPath); removeErr != nil {
-			t.Fatalf("remove xdg config: %v", removeErr)
-		}
-		options := ResolveOptions{
-			CWD:           cwd,
-			LookupEnv:     func(string) (string, bool) { return "", false },
-			UserConfigDir: xdgUserConfigDir,
-			Executable:    exeAt("bin"),
-		}
-		location, err := ResolveConfigLocation(options)
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
-		if location.Path != exePath {
-			t.Errorf("path = %q, want %q", location.Path, exePath)
-		}
-		if location.Source != ConfigSourceExecutable {
+		if len(notFoundError.ProbedPaths) != 1 ||
+			notFoundError.ProbedPaths[0] != testExePath {
 			t.Errorf(
-				"source = %v, want %v", location.Source, ConfigSourceExecutable,
-			)
-		}
-	})
-
-	t.Run("nothing found falls back to cwd config.yml", func(t *testing.T) {
-		if removeErr := os.Remove(exePath); removeErr != nil {
-			t.Fatalf("remove exe config: %v", removeErr)
-		}
-		options := ResolveOptions{
-			CWD:           cwd,
-			LookupEnv:     func(string) (string, bool) { return "", false },
-			UserConfigDir: xdgUserConfigDir,
-			Executable:    exeAt("bin"),
-		}
-		location, err := ResolveConfigLocation(options)
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
-		if location.Path != cwdPath {
-			t.Errorf("path = %q, want %q", location.Path, cwdPath)
-		}
-		if location.Source != ConfigSourceDefault || !location.Fallback {
-			t.Errorf(
-				"source = %v fallback = %v, want %v/true",
-				location.Source, location.Fallback, ConfigSourceDefault,
+				"probed = %v, want only %q",
+				notFoundError.ProbedPaths, testExePath,
 			)
 		}
 	})
@@ -235,10 +390,12 @@ func TestResolveConfigLocationPrecedence(t *testing.T) {
 
 func TestResolveConfigLocationNoConfig(t *testing.T) {
 	t.Run("no-config disables loading", func(t *testing.T) {
-		location, err := ResolveConfigLocation(ResolveOptions{
-			CWD:      t.TempDir(),
-			NoConfig: true,
-		})
+		location, err := ResolveConfigLocation(resolveFixture{
+			usage:    ConfigUsageBot,
+			noConfig: true,
+			devBuild: true,
+			existing: []string{testDevPath},
+		}.options())
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -248,10 +405,10 @@ func TestResolveConfigLocationNoConfig(t *testing.T) {
 	})
 
 	t.Run("no-config rejects --config", func(t *testing.T) {
-		_, err := ResolveConfigLocation(ResolveOptions{
-			FlagPath: "config.yml",
-			NoConfig: true,
-		})
+		_, err := ResolveConfigLocation(resolveFixture{
+			noConfig: true,
+			flagPath: "config.yml",
+		}.options())
 		if err == nil {
 			t.Fatal("expected an error when --config and --no-config are mixed")
 		}
@@ -263,48 +420,55 @@ func TestResolveConfigLocationNoConfig(t *testing.T) {
 
 func TestResolveConfigLocationExplicitPath(t *testing.T) {
 	t.Run("missing explicit path is accepted verbatim", func(t *testing.T) {
-		root := t.TempDir()
-		missing := filepath.Join(root, "missing.yml")
-		location, err := ResolveConfigLocation(ResolveOptions{
-			CWD:      root,
-			FlagPath: missing,
-		})
+		location, err := ResolveConfigLocation(resolveFixture{
+			flagPath: filepath.Join(testCWD, "missing.yml"),
+		}.options())
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
-		if location.Path != missing || !location.Explicit {
-			t.Errorf("location = %+v, want explicit %q", location, missing)
+		if !location.Explicit {
+			t.Errorf("location = %+v, want an explicit location", location)
 		}
 	})
 
-	t.Run("relative paths are made absolute", func(t *testing.T) {
-		root := t.TempDir()
-		location, err := ResolveConfigLocation(ResolveOptions{
-			CWD:      root,
-			FlagPath: "sub/other.yml",
-		})
+	t.Run("relative paths are resolved against the cwd", func(t *testing.T) {
+		location, err := ResolveConfigLocation(resolveFixture{
+			flagPath: "sub/other.yml",
+		}.options())
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
-		if !filepath.IsAbs(location.Path) {
-			t.Errorf("path %q should be absolute", location.Path)
-		}
-		if location.Path != filepath.Join(root, "sub", "other.yml") {
-			t.Errorf("path = %q, want the cwd relative path", location.Path)
+		wantPath := filepath.Join(testCWD, "sub", "other.yml")
+		if location.Path != wantPath {
+			t.Errorf("path = %q, want %q", location.Path, wantPath)
 		}
 	})
 
 	t.Run("a directory is not a config file", func(t *testing.T) {
-		root := t.TempDir()
-		_, err := ResolveConfigLocation(ResolveOptions{
-			CWD:      root,
-			FlagPath: root,
-		})
+		_, err := ResolveConfigLocation(resolveFixture{
+			flagPath:    testCWD,
+			directories: []string{testCWD},
+		}.options())
 		if err == nil {
 			t.Fatal("expected an error for a directory config path")
 		}
 		if !strings.Contains(err.Error(), "directory") {
 			t.Errorf("error %q should explain the directory mismatch", err)
+		}
+	})
+
+	t.Run("a directory named config.yml is skipped", func(t *testing.T) {
+		location, err := ResolveConfigLocation(resolveFixture{
+			usage:       ConfigUsageCLI,
+			devBuild:    true,
+			directories: []string{testDevPath},
+			existing:    []string{testUserPath},
+		}.options())
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if location.Path != testUserPath {
+			t.Errorf("path = %q, want %q", location.Path, testUserPath)
 		}
 	})
 }
@@ -318,8 +482,7 @@ func TestActiveConfigPath(t *testing.T) {
 		t.Errorf("error = %v, want ErrConfigDisabled", err)
 	}
 
-	root := t.TempDir()
-	configPath := filepath.Join(root, constants.ConfigPath)
+	configPath := filepath.Join(testCWD, constants.ConfigPath)
 	SetConfigLocation(ConfigLocation{Path: configPath, Source: ConfigSourceFlag})
 	activePath, err := ActiveConfigPath()
 	if err != nil {
@@ -333,31 +496,27 @@ func TestActiveConfigPath(t *testing.T) {
 func TestInitializeConfig(t *testing.T) {
 	t.Cleanup(ResetConfigLocation)
 
-	t.Run("creates the fallback config", func(t *testing.T) {
+	t.Run("loads the resolved config", func(t *testing.T) {
 		ResetConfigLocation()
-		root := t.TempDir()
-		configPath := filepath.Join(root, constants.ConfigPath)
-		SetConfigLocation(ConfigLocation{
-			Path:     configPath,
-			Source:   ConfigSourceDefault,
-			Fallback: true,
-		})
+		configPath := filepath.Join(t.TempDir(), constants.ConfigPath)
+		configYAML := "version: 0.0.0\ntelegram_bot_secret: 123:abc\n" +
+			"chat_whitelist: []\nshare_requests: []\n"
+		if err := os.WriteFile(configPath, []byte(configYAML), 0o600); err != nil {
+			t.Fatalf("write config: %v", err)
+		}
+		SetConfigLocation(ConfigLocation{Path: configPath, Source: ConfigSourceFlag})
 		loaded, err := InitializeConfig()
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
-		if loaded.Version != GenerateNewConfig().Version {
-			t.Errorf("version = %q, want the current version", loaded.Version)
-		}
-		if _, statErr := os.Stat(configPath); statErr != nil {
-			t.Errorf("expected %s to be created: %v", configPath, statErr)
+		if loaded.TelegramBotSecret != "123:abc" {
+			t.Errorf("secret = %q, want %q", loaded.TelegramBotSecret, "123:abc")
 		}
 	})
 
-	t.Run("explicit config must exist", func(t *testing.T) {
+	t.Run("a missing config is an error, never created", func(t *testing.T) {
 		ResetConfigLocation()
-		root := t.TempDir()
-		configPath := filepath.Join(root, "explicit.yml")
+		configPath := filepath.Join(t.TempDir(), constants.ConfigPath)
 		SetConfigLocation(ConfigLocation{
 			Path:     configPath,
 			Source:   ConfigSourceFlag,
@@ -365,13 +524,24 @@ func TestInitializeConfig(t *testing.T) {
 		})
 		_, err := InitializeConfig()
 		if err == nil {
-			t.Fatal("expected an error for a missing explicit config")
+			t.Fatal("expected an error for a missing config")
 		}
 		if !strings.Contains(err.Error(), configPath) {
 			t.Errorf("error %q should name %s", err, configPath)
 		}
+		if !strings.Contains(err.Error(), "zrok-startup-bot init") {
+			t.Errorf("error %q should point at the init subcommand", err)
+		}
 		if _, statErr := os.Stat(configPath); !os.IsNotExist(statErr) {
 			t.Errorf("%s should not be created implicitly", configPath)
+		}
+	})
+
+	t.Run("no config location is resolved implicitly", func(t *testing.T) {
+		ResetConfigLocation()
+		SetConfigLocation(ConfigLocation{Disabled: true})
+		if _, err := InitializeConfig(); err != ErrConfigDisabled {
+			t.Errorf("error = %v, want ErrConfigDisabled", err)
 		}
 	})
 }

@@ -34,9 +34,11 @@ zrok2 status # should say enabled```
 
 1. build executable (or use `go run .` instead of `./zrok-startup-bot` below)
    `go build -o zrok-startup-bot .`
-2. create config.yml interactively
+2. create the config interactively
    `./zrok-startup-bot init`
-3. edit `config.yml` and add at least one share request 
+   (writes to the per-user config dir for release builds, `./.config.yml` for
+   dev builds; use `--output PATH` to choose)
+3. edit the config and add at least one share request
    (see the `minimal working config.yml` section below)
 4. run the bot - `./zrok-startup-bot run`
 
@@ -51,30 +53,49 @@ Every subcommand that reads the config (`run`, `access-private`, `encrypt`,
 ./zrok-startup-bot decrypt --no-config <ENCRYPTED_SHARE_TOKEN>  # never loads a config
 ```
 
-The config file is searched for in this order (first hit wins):
+`run` (the bot) looks for its config file in this order, first hit wins:
 
 | # | source | notes |
 | --- | --- | --- |
 | 1 | `--config PATH` / `--no-config` | `--no-config` turns config loading off; the two are mutually exclusive |
-| 2 | `$APP_CONFIG` | an explicit path, e.g. `APP_CONFIG=/etc/zsb/config.yml` |
-| 3 | `./config.yml`, walking **up** from the cwd | so `run` works from a subdirectory of the project |
-| 4 | `$XDG_CONFIG_HOME/zrok-startup-bot/config.yml` | falls back to `~/.config` when `XDG_CONFIG_HOME` is unset |
-| 5 | `config.yml` next to the executable | handy for a self-contained install |
+| 2 | `$ZROK_STARTUP_BOT_CONFIG` | an explicit path; **set but missing is an error** |
+| 3 | `./.config.yml` | dev builds only (see below) |
+| 4 | `/etc/zrok-startup-bot/config.yml` | system-wide install |
+| 5 | `os.UserConfigDir()/zrok-startup-bot/config.yml` | on Linux `$XDG_CONFIG_HOME` or `~/.config` |
+| 6 | `config.yml` next to the executable | self-contained install |
+
+Every other command that reads the config (`access-private`, `encrypt`,
+`decrypt`) uses the same order **without step 4**: the helper subcommands never
+pick up the system-wide `/etc/zrok-startup-bot/config.yml`.
+
+Nothing is created implicitly. If no config file is found the command exits
+non-zero and names every path it probed, e.g.
+
+```
+error: no config file found for `run`, probed:
+  /home/me/proj/.config.yml
+  /etc/zrok-startup-bot/config.yml
+  /home/me/.config/zrok-startup-bot/config.yml
+  /usr/local/bin/config.yml
+create one with `zrok-startup-bot init`, or point at one with --config PATH
+```
+
+"Dev build" means built from a source tree (`go build` / `go run`), which is how
+Go reports `(devel)` as the main module version in the build info; a binary
+installed from a tagged module version (`go install ...@v1.2.3`) is a release
+build and ignores `./.config.yml`.
 
 Config flags are normal Go flags, so they must come **before** positional
 arguments (`encrypt --config alt.yml <TOKEN>`, not `encrypt <TOKEN> --config ...`).
 
-`--config` and `$APP_CONFIG` are taken literally: a missing file is an error
-rather than being created. Only when *nothing* is found does `run` keep its
-historical behaviour of writing a default `config.yml` in the current directory
-(empty share list, empty whitelist) and starting with nothing to manage.
-
 `init` writes to the config file the search resolves to (so `init --force`
-updates the config `run` would load); `--output PATH` or its alias
-`--config PATH` picks a different path.
+updates the config `run` would load); when nothing is found yet it defaults to
+`<user config dir>/zrok-startup-bot/config.yml`, or `./.config.yml` for dev
+builds. `--output PATH` or its alias `--config PATH` picks a different path,
+and missing parent directories are created.
 
 The selected config file is reported on stderr, e.g.
-`Config: /home/me/proj/config.yml (from config.yml in the current directory or a parent)`,
+`Config: /home/me/proj/.config.yml (from ./.config.yml (dev build))`,
 and `run` logs it as well.
 
 #### Example chatbot output:
@@ -298,5 +319,7 @@ See [LICENSE](LICENSE).
 10. test that HTTP traffic works
 11. encrypted share token sharing
 12. build CLI to connect with encrypted tokens
-13. `--config` / `--no-config` flags plus `$APP_CONFIG`, walk-up, XDG and
-    exe-relative config file lookup
+13. `--config` / `--no-config` flags plus `$ZROK_STARTUP_BOT_CONFIG`,
+    dev-only `./.config.yml`, `/etc`, user config dir and exe-relative config
+    file lookup; nothing is created implicitly and a failed lookup lists every
+    probed path

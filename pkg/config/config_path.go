@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"strings"
 
 	"github.com/milselarch/zrok-startup-bot/pkg/constants"
@@ -16,6 +17,30 @@ var ErrConfigDisabled = errors.New(
 	"config loading is disabled (--no-config was supplied)",
 )
 
+// ConfigUsage says which entry point is asking for the config file, because the
+// bot and the helper subcommands search a different set of locations.
+type ConfigUsage int
+
+const (
+	// ConfigUsageCLI is used by the subcommands that need the config (or just
+	// the encryption key) but are not the bot itself.
+	ConfigUsageCLI ConfigUsage = iota
+	// ConfigUsageBot is used by `run`, which additionally honours the
+	// system-wide /etc/zrok-startup-bot/config.yml.
+	ConfigUsageBot
+)
+
+func (usage ConfigUsage) String() string {
+	switch usage {
+	case ConfigUsageBot:
+		return "run"
+	case ConfigUsageCLI:
+		return "cli"
+	default:
+		return fmt.Sprintf("unknown usage (%d)", int(usage))
+	}
+}
+
 // ConfigSource identifies where the config file path came from, so logs and
 // error messages can explain why a particular file was picked.
 type ConfigSource int
@@ -23,16 +48,16 @@ type ConfigSource int
 const (
 	// ConfigSourceFlag means the path came from --config PATH.
 	ConfigSourceFlag ConfigSource = iota
-	// ConfigSourceEnv means the path came from $APP_CONFIG.
+	// ConfigSourceEnv means the path came from $ZROK_STARTUP_BOT_CONFIG.
 	ConfigSourceEnv
-	// ConfigSourceSearch means config.yml was found in the cwd or a parent.
-	ConfigSourceSearch
-	// ConfigSourceXDG means the path came from $XDG_CONFIG_HOME.
-	ConfigSourceXDG
-	// ConfigSourceExecutable means config.yml was found next to the binary.
+	// ConfigSourceDevWorkingDir means ./.config.yml was used by a dev build.
+	ConfigSourceDevWorkingDir
+	// ConfigSourceSystem means /etc/zrok-startup-bot/config.yml was used.
+	ConfigSourceSystem
+	// ConfigSourceUserConfigDir means os.UserConfigDir() was used.
+	ConfigSourceUserConfigDir
+	// ConfigSourceExecutable means config.yml next to the binary was used.
 	ConfigSourceExecutable
-	// ConfigSourceDefault means nothing was found and ./config.yml is used.
-	ConfigSourceDefault
 	// ConfigSourceNone means --no-config was supplied.
 	ConfigSourceNone
 )
@@ -42,15 +67,15 @@ func (source ConfigSource) String() string {
 	case ConfigSourceFlag:
 		return "--config"
 	case ConfigSourceEnv:
-		return "$APP_CONFIG"
-	case ConfigSourceSearch:
-		return "config.yml in the current directory or a parent"
-	case ConfigSourceXDG:
-		return "$XDG_CONFIG_HOME/" + constants.AppConfigDirName
+		return "$" + constants.ConfigPathEnvVar
+	case ConfigSourceDevWorkingDir:
+		return "./" + constants.DevConfigPath + " (dev build)"
+	case ConfigSourceSystem:
+		return constants.SystemConfigDir
+	case ConfigSourceUserConfigDir:
+		return "user config dir (" + constants.AppConfigDirName + ")"
 	case ConfigSourceExecutable:
 		return "next to the executable"
-	case ConfigSourceDefault:
-		return "default path"
 	case ConfigSourceNone:
 		return "--no-config"
 	default:
@@ -66,21 +91,17 @@ type ConfigLocation struct {
 	Source ConfigSource
 	// Disabled is set when --no-config was supplied.
 	Disabled bool
-	// Explicit marks paths named by the user (--config / $APP_CONFIG) as
-	// opposed to discovered ones: a missing explicit config is an error, while
-	// a missing fallback config is created on demand by InitializeConfig.
+	// Explicit marks paths named by the user (--config / $ZROK_STARTUP_BOT_CONFIG)
+	// as opposed to discovered ones.
 	Explicit bool
-	// Fallback marks the default path used when no config file was found.
-	Fallback bool
+	// Usage records which entry point resolved this location.
+	Usage ConfigUsage
 }
 
 // Describe explains why this path was selected, for logs and error messages.
 func (location ConfigLocation) Describe() string {
 	if location.Disabled {
 		return "disabled with --no-config"
-	}
-	if location.Fallback {
-		return "default path, no config file found"
 	}
 	return "from " + location.Source.String()
 }
@@ -92,13 +113,57 @@ func (location ConfigLocation) String() string {
 	return fmt.Sprintf("%s (%s)", location.Path, location.Describe())
 }
 
+// ConfigNotFoundError reports that the config file search came up empty,
+// naming every path that was probed.
+type ConfigNotFoundError struct {
+	Usage       ConfigUsage
+	ProbedPaths []string
+}
+
+func (err *ConfigNotFoundError) Error() string {
+	var message strings.Builder
+	if err.Usage == ConfigUsageBot {
+		message.WriteString("no config file found for `run`, probed:")
+	} else {
+		message.WriteString("no config file found, probed:")
+	}
+	for _, probedPath := range err.ProbedPaths {
+		message.WriteString("\n  " + probedPath)
+	}
+	message.WriteString(
+		"\ncreate one with `zrok-startup-bot init`, " +
+			"or point at one with --config PATH",
+	)
+	return message.String()
+}
+
+// IsDevBuild reports whether this binary was built from a source tree (go build
+// / go run) rather than installed from a tagged module version. Only dev builds
+// look for a config file in the current directory.
+func IsDevBuild() bool {
+	buildInfo, ok := debug.ReadBuildInfo()
+	if !ok || buildInfo == nil {
+		// cannot tell, so don't take chances with an untagged build
+		return true
+	}
+	switch buildInfo.Main.Version {
+	case "", "(devel)":
+		return true
+	default:
+		return false
+	}
+}
+
 // ResolveOptions controls ResolveConfigLocation. The zero value performs the
-// real lookup; the hooks exist so the precedence rules can be tested.
+// real lookup for a helper subcommand; the hooks exist so the precedence rules
+// can be tested.
 type ResolveOptions struct {
 	// FlagPath is the value of --config, when supplied.
 	FlagPath string
 	// NoConfig is set when --no-config was supplied.
 	NoConfig bool
+	// Usage selects the location set: ConfigUsageBot also probes /etc.
+	Usage ConfigUsage
 
 	// CWD overrides os.Getwd.
 	CWD string
@@ -110,6 +175,8 @@ type ResolveOptions struct {
 	Executable func() (string, error)
 	// Stat overrides os.Stat.
 	Stat func(path string) (os.FileInfo, error)
+	// DevBuild overrides IsDevBuild.
+	DevBuild func() bool
 }
 
 func (options ResolveOptions) lookupEnv(key string) (string, bool) {
@@ -140,6 +207,13 @@ func (options ResolveOptions) stat(path string) (os.FileInfo, error) {
 	return os.Stat(path)
 }
 
+func (options ResolveOptions) devBuild() bool {
+	if options.DevBuild != nil {
+		return options.DevBuild()
+	}
+	return IsDevBuild()
+}
+
 func (options ResolveOptions) cwd() (string, error) {
 	if strings.TrimSpace(options.CWD) != "" {
 		return filepath.Abs(options.CWD)
@@ -157,16 +231,20 @@ func (options ResolveOptions) configFileExists(path string) bool {
 	return !fileInfo.IsDir()
 }
 
-// ResolveConfigLocation applies the config file precedence rules:
+// ResolveConfigLocation applies the config file precedence rules.
 //
-//  1. --config PATH (and --no-config)
-//  2. $APP_CONFIG
-//  3. ./config.yml, walking up from the current directory
-//  4. $XDG_CONFIG_HOME/zrok-startup-bot/config.yml
-//  5. config.yml next to the executable
+// For the bot (`run`):
 //
-// When nothing is found the default ./config.yml (in the cwd) is returned with
-// Fallback set, so `run` can keep creating an empty config on first use.
+//  1. --config PATH (or --no-config)
+//  2. $ZROK_STARTUP_BOT_CONFIG
+//  3. ./.config.yml, dev builds only
+//  4. /etc/zrok-startup-bot/config.yml
+//  5. os.UserConfigDir()/zrok-startup-bot/config.yml
+//  6. <executable dir>/config.yml
+//  7. nothing: a ConfigNotFoundError listing every probed path
+//
+// For every other command that reads the config, step 4 is skipped: helper
+// subcommands never pick up the system-wide config.
 func ResolveConfigLocation(options ResolveOptions) (ConfigLocation, error) {
 	flagPath := strings.TrimSpace(options.FlagPath)
 	if options.NoConfig {
@@ -177,95 +255,120 @@ func ResolveConfigLocation(options ResolveOptions) (ConfigLocation, error) {
 		}
 		return ConfigLocation{
 			Source:   ConfigSourceNone,
+			Usage:    options.Usage,
 			Disabled: true,
 		}, nil
 	}
 
-	cwd, cwdErr := options.cwd()
-
 	// 1. --config PATH
 	if flagPath != "" {
 		return explicitConfigLocation(
-			flagPath, ConfigSourceFlag, cwd, cwdErr, options,
+			flagPath, ConfigSourceFlag, options,
 		)
 	}
 
-	// 2. $APP_CONFIG
+	// 2. $ZROK_STARTUP_BOT_CONFIG, which has to point at an existing file
 	if envPath, envSet := options.lookupEnv(constants.ConfigPathEnvVar); envSet {
 		envPath = strings.TrimSpace(envPath)
 		if envPath != "" {
-			return explicitConfigLocation(
-				envPath, ConfigSourceEnv, cwd, cwdErr, options,
+			envLocation, err := explicitConfigLocation(
+				envPath, ConfigSourceEnv, options,
+			)
+			if err != nil {
+				return ConfigLocation{}, err
+			}
+			if !options.configFileExists(envLocation.Path) {
+				return ConfigLocation{}, fmt.Errorf(
+					"%s is set to %q, but that file does not exist",
+					constants.ConfigPathEnvVar, envLocation.Path,
+				)
+			}
+			return envLocation, nil
+		}
+	}
+
+	probedPaths := make([]string, 0, 4)
+	probe := func(candidate string) bool {
+		if !options.configFileExists(candidate) {
+			probedPaths = append(probedPaths, candidate)
+			return false
+		}
+		return true
+	}
+
+	// 3. ./.config.yml, dev builds only
+	if options.devBuild() {
+		cwd, cwdErr := options.cwd()
+		if cwdErr != nil {
+			return ConfigLocation{}, fmt.Errorf(
+				"could not determine the current directory to look for %s: %w",
+				constants.DevConfigPath, cwdErr,
 			)
 		}
-	}
-
-	// 3. ./config.yml, walking up from the cwd
-	if cwdErr == nil {
-		for dir := cwd; ; {
-			candidate := filepath.Join(dir, constants.ConfigPath)
-			if options.configFileExists(candidate) {
-				return ConfigLocation{
-					Path:   candidate,
-					Source: ConfigSourceSearch,
-				}, nil
-			}
-			parent := filepath.Dir(dir)
-			if parent == dir {
-				break
-			}
-			dir = parent
+		candidate := filepath.Join(cwd, constants.DevConfigPath)
+		if probe(candidate) {
+			return ConfigLocation{
+				Path:   candidate,
+				Source: ConfigSourceDevWorkingDir,
+				Usage:  options.Usage,
+			}, nil
 		}
 	}
 
-	// 4. $XDG_CONFIG_HOME/zrok-startup-bot/config.yml
+	// 4. /etc/zrok-startup-bot/config.yml, bot only
+	if options.Usage == ConfigUsageBot {
+		candidate := filepath.Join(constants.SystemConfigDir, constants.ConfigPath)
+		if probe(candidate) {
+			return ConfigLocation{
+				Path:   candidate,
+				Source: ConfigSourceSystem,
+				Usage:  options.Usage,
+			}, nil
+		}
+	}
+
+	// 5. os.UserConfigDir()/zrok-startup-bot/config.yml
 	if userConfigDir, err := options.userConfigDir(); err == nil {
 		candidate := filepath.Join(
 			userConfigDir, constants.AppConfigDirName, constants.ConfigPath,
 		)
-		if options.configFileExists(candidate) {
+		if probe(candidate) {
 			return ConfigLocation{
 				Path:   candidate,
-				Source: ConfigSourceXDG,
+				Source: ConfigSourceUserConfigDir,
+				Usage:  options.Usage,
 			}, nil
 		}
 	}
 
-	// 5. config.yml next to the executable
+	// 6. config.yml next to the executable
 	if executablePath, err := options.executable(); err == nil {
 		candidate := filepath.Join(
 			filepath.Dir(executablePath), constants.ConfigPath,
 		)
-		if options.configFileExists(candidate) {
+		if probe(candidate) {
 			return ConfigLocation{
 				Path:   candidate,
 				Source: ConfigSourceExecutable,
+				Usage:  options.Usage,
 			}, nil
 		}
 	}
 
-	if cwdErr != nil {
-		return ConfigLocation{}, fmt.Errorf(
-			"could not determine the current directory to locate %s: %w",
-			constants.ConfigPath, cwdErr,
-		)
+	// 7. nothing found
+	return ConfigLocation{}, &ConfigNotFoundError{
+		Usage:       options.Usage,
+		ProbedPaths: probedPaths,
 	}
-
-	// nothing found: keep the historical behaviour of using ./config.yml
-	return ConfigLocation{
-		Path:     filepath.Join(cwd, constants.ConfigPath),
-		Source:   ConfigSourceDefault,
-		Fallback: true,
-	}, nil
 }
 
-// explicitConfigLocation turns a user supplied path into an absolute location,
-// resolving relative paths against cwd. Explicit paths do not have to exist
-// yet, but a directory is never a valid config file.
+// explicitConfigLocation turns a user supplied path into an absolute location.
+// Explicit paths do not have to exist yet, but a directory is never a valid
+// config file.
 func explicitConfigLocation(
-	rawPath string, source ConfigSource, cwd string, cwdErr error,
-	options ResolveOptions,
+	rawPath string, source ConfigSource, options ResolveOptions,
 ) (ConfigLocation, error) {
+	cwd, cwdErr := options.cwd()
 	absolutePath, err := resolveAgainstCWD(rawPath, cwd, cwdErr)
 	if err != nil {
 		return ConfigLocation{}, fmt.Errorf(
@@ -284,6 +387,7 @@ func explicitConfigLocation(
 		Path:     absolutePath,
 		Source:   source,
 		Explicit: true,
+		Usage:    options.Usage,
 	}, nil
 }
 
@@ -315,7 +419,7 @@ func ResetConfigLocation() {
 }
 
 // ActiveConfigLocation returns the location chosen by the CLI, resolving the
-// default search path on first use.
+// search path on first use (as a helper subcommand, i.e. without /etc).
 func ActiveConfigLocation() (ConfigLocation, error) {
 	if activeLocation != nil {
 		return *activeLocation, nil
@@ -339,4 +443,25 @@ func ActiveConfigPath() (string, error) {
 		return "", ErrConfigDisabled
 	}
 	return location.Path, nil
+}
+
+// DefaultInitOutputPath is where `init` writes when neither --output nor
+// --config is given: the config file the search would pick, otherwise the
+// per-user config directory, otherwise ./.config.yml for dev builds.
+func DefaultInitOutputPath() string {
+	location, err := ResolveConfigLocation(ResolveOptions{Usage: ConfigUsageCLI})
+	if err == nil && !location.Disabled {
+		return location.Path
+	}
+	if IsDevBuild() {
+		if cwd, cwdErr := os.Getwd(); cwdErr == nil {
+			return filepath.Join(cwd, constants.DevConfigPath)
+		}
+	}
+	if userConfigDir, userConfigDirErr := os.UserConfigDir(); userConfigDirErr == nil {
+		return filepath.Join(
+			userConfigDir, constants.AppConfigDirName, constants.ConfigPath,
+		)
+	}
+	return constants.ConfigPath
 }
