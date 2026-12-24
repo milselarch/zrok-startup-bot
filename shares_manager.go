@@ -12,11 +12,8 @@ import (
 
 /*
 TODO:
-	- send share token in Markdown
 	- add cli tool to create zrok shares
-	- add command to start, stop, restart share
 	- include date of last share state update
-	- share token encryption / decryption
 */
 
 type ShareStateManager struct {
