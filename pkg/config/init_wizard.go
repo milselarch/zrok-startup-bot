@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -23,7 +24,8 @@ type InitWizardOptions struct {
 	DryRun bool
 	// Force allows overwriting an existing config file.
 	Force bool
-	// OutputPath is the file to write, constants.ConfigPath when empty.
+	// OutputPath is the file to write; a default path is only applied when it
+	// is empty (see config.DefaultInitOutputPath).
 	OutputPath string
 }
 
@@ -85,6 +87,13 @@ func RunInitWizard(options InitWizardOptions) error {
 		_, _ = fmt.Fprintf(options.Out, "\n# %s (dry run, not written)\n", outputPath)
 		_, writeErr := options.Out.Write(configYAML)
 		return writeErr
+	}
+
+	// the default location is a per-user config directory, so create it first
+	if outputDir := filepath.Dir(outputPath); outputDir != "" && outputDir != "." {
+		if mkdirErr := os.MkdirAll(outputDir, 0700); mkdirErr != nil {
+			return mkdirErr
+		}
 	}
 
 	// the file holds the bot secret, so keep it owner-readable only

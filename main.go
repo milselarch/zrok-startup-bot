@@ -16,8 +16,8 @@ import (
 )
 
 func runSharesManager(ctx CLIContext) bool {
-	_config := config.InitializeConfig()
 	flags := SpawnFlagsSet()
+	configFlags := registerConfigFlags(flags)
 	if parseErr := ctx.parseSubCommandFlags(flags); parseErr != nil {
 		return false
 	}
@@ -26,6 +26,27 @@ func runSharesManager(ctx CLIContext) bool {
 			ctx.stderr, "unexpected arguments: %v\n\n%s\n",
 			flags.Args(), cliUsage,
 		)
+		return false
+	}
+
+	configLocation, configErr := configFlags.apply(config.ConfigUsageBot)
+	if configErr != nil {
+		_, _ = fmt.Fprintf(ctx.stderr, "error: %v\n", configErr)
+		return false
+	}
+	if configLocation.Disabled {
+		_, _ = fmt.Fprintf(
+			ctx.stderr,
+			"error: --no-config cannot be used with run, the bot needs a "+
+				"config file\n",
+		)
+		return false
+	}
+	log.Printf("Using config file %s", configLocation.String())
+
+	_config, configErr := config.InitializeConfig()
+	if configErr != nil {
+		_, _ = fmt.Fprintf(ctx.stderr, "error: %v\n", configErr)
 		return false
 	}
 
@@ -75,14 +96,14 @@ func runCLI(args []string, stdout, stderr io.Writer) (handled bool, exitCode int
 	rawSubCommand, hasSubCommand := tools.At(args, 0)
 	if !hasSubCommand {
 		// no arguments supplied, just show the help usage guide
-		_, _ = fmt.Fprintf(stdout, cliUsage)
+		_, _ = fmt.Fprintf(stdout, "%s", cliUsage)
 		_, _ = fmt.Fprintln(stdout)
 		return true, 0
 	}
 
 	if !zrok_validators.IsValidCLISubCommandName(rawSubCommand) {
 		_, _ = fmt.Fprintf(stderr, "Unknown subcommand [%s]", rawSubCommand)
-		_, _ = fmt.Fprintf(stderr, cliUsage)
+		_, _ = fmt.Fprintf(stderr, "%s", cliUsage)
 		return false, 2
 	}
 

@@ -34,17 +34,72 @@ zrok2 status # should say enabled```
 
 1. build executable (or use `go run .` instead of `./zrok-startup-bot` below)
    `go build -o zrok-startup-bot .`
-2. create config.yml interactively
+2. create the config interactively
    `./zrok-startup-bot init`
-3. edit `config.yml` and add at least one share request 
+   (started with `go run .` it writes `./.config.yml`, otherwise the per-user
+   config dir; use `--output PATH` to choose)
+3. edit the config and add at least one share request
    (see the `minimal working config.yml` section below)
 4. run the bot - `./zrok-startup-bot run`
 
-`run` must be started **from the directory that contains `config.yml`** — the
-path is the hardcoded relative `config.yml` (TODO: add a `--config` flag)
+### Which config file is used
 
-If `config.yml` is missing, `run` silently writes a default one (empty share
-list, empty whitelist) and then starts with nothing to manage.
+Every subcommand that reads the config (`run`, `access-private`, `encrypt`,
+`decrypt`) accepts the same two flags:
+
+```bash
+./zrok-startup-bot run --config /etc/zrok-startup-bot/config.yml
+./zrok-startup-bot encrypt --config other.yml <SHARE_TOKEN>
+./zrok-startup-bot decrypt --no-config <ENCRYPTED_SHARE_TOKEN>  # never loads a config
+```
+
+`run` (the bot) looks for its config file in this order, first hit wins:
+
+| # | source | notes |
+| --- | --- | --- |
+| 1 | `--config PATH` / `--no-config` | `--no-config` turns config loading off; the two are mutually exclusive |
+| 2 | `$ZROK_STARTUP_BOT_CONFIG` | an explicit path; **set but missing is an error** |
+| 3 | `./.config.yml` | only when the binary was started with `go run .` (see below) |
+| 4 | `/etc/zrok-startup-bot/config.yml` | system-wide install |
+| 5 | `os.UserConfigDir()/zrok-startup-bot/config.yml` | on Linux `$XDG_CONFIG_HOME` or `~/.config` |
+| 6 | `config.yml` next to the executable | self-contained install |
+
+Every other command that reads the config (`access-private`, `encrypt`,
+`decrypt`) uses the same order **without step 4**: the helper subcommands never
+pick up the system-wide `/etc/zrok-startup-bot/config.yml`.
+
+Nothing is created implicitly. If no config file is found the command exits
+non-zero and names every path it probed, e.g.
+
+```
+error: no config file found for `run`, probed:
+  /home/me/proj/.config.yml
+  /etc/zrok-startup-bot/config.yml
+  /home/me/.config/zrok-startup-bot/config.yml
+  /usr/local/bin/config.yml
+create one with `zrok-startup-bot init`, or point at one with --config PATH
+```
+
+`./.config.yml` is only part of the search when the executable was produced by
+`go run .`, which is detected from the temporary build directory Go runs it from
+(`<TMPDIR>/go-build<n>/b<nnn>/exe/<binary>`). A binary from `go build` — or from
+a tagged module version — never picks up a stray `.config.yml` from whatever
+directory it is started in; keep using `--config PATH` or
+`$ZROK_STARTUP_BOT_CONFIG` for those.
+
+Config flags are normal Go flags, so they must come **before** positional
+arguments (`encrypt --config alt.yml <TOKEN>`, not `encrypt <TOKEN> --config ...`).
+
+`init` writes to the config file the search resolves to (so `init --force`
+updates the config `run` would load); when nothing is found yet it defaults to
+`./.config.yml` under `go run .` and to
+`<user config dir>/zrok-startup-bot/config.yml` otherwise. `--output PATH` or its
+alias `--config PATH` picks a different path, and missing parent directories are
+created.
+
+The selected config file is reported on stderr, e.g.
+`Config: /home/me/proj/.config.yml (from ./.config.yml (go run))`,
+and `run` logs it as well.
 
 #### Example chatbot output:
 
@@ -272,3 +327,7 @@ See [LICENSE](LICENSE).
 10. test that HTTP traffic works
 11. encrypted share token sharing
 12. build CLI to connect with encrypted tokens
+13. `--config` / `--no-config` flags plus `$ZROK_STARTUP_BOT_CONFIG`,
+    `go run`-only `./.config.yml`, `/etc` (bot only), user config dir and
+    exe-relative config file lookup; nothing is created implicitly and a failed
+    lookup lists every probed path

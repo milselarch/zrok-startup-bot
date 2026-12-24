@@ -3,7 +3,6 @@ package config
 import (
 	"errors"
 	"fmt"
-	"log"
 	"os"
 	"strings"
 
@@ -170,13 +169,24 @@ func (editableConfig *EditableConfig) PropagateShareTokenEncryptionKey() {
 // LoadTelegramBotSecret reads just the bot secret from the config file so the
 // CLI helpers work even when unrelated share requests in the file are invalid.
 func LoadTelegramBotSecret() (string, error) {
-	configFile, err := os.ReadFile(constants.ConfigPath)
+	location, err := ActiveConfigLocation()
 	if err != nil {
-		return "", fmt.Errorf("read %s: %w", constants.ConfigPath, err)
+		return "", err
+	}
+	if location.Disabled {
+		return "", ErrConfigDisabled
+	}
+	configFile, readErr := os.ReadFile(location.Path)
+	if readErr != nil {
+		return "", fmt.Errorf(
+			"read %s (%s): %w", location.Path, location.Describe(), readErr,
+		)
 	}
 	var config EditableConfig
 	if err := yaml.Unmarshal(configFile, &config); err != nil {
-		return "", fmt.Errorf("parse %s: %w", constants.ConfigPath, err)
+		return "", fmt.Errorf(
+			"parse %s (%s): %w", location.Path, location.Describe(), err,
+		)
 	}
 	return strings.TrimSpace(config.TelegramBotSecret), nil
 }
@@ -264,47 +274,75 @@ func LoadShareEncryptionKeyCandidates() ([]EncryptionKeyCandidate, error) {
 }
 
 func loadConfigFile() (EditableConfig, error) {
-	configFile, err := os.ReadFile(constants.ConfigPath)
+	loadedConfig, _, err := LoadConfigFileWithLocation()
+	return loadedConfig, err
+}
+
+// LoadConfigFileWithLocation parses the config file found by the config file
+// search, also reporting where it came from.
+func LoadConfigFileWithLocation() (EditableConfig, ConfigLocation, error) {
+	location, err := ActiveConfigLocation()
 	if err != nil {
-		return EditableConfig{}, fmt.Errorf("read %s: %w", constants.ConfigPath, err)
+		return EditableConfig{}, ConfigLocation{}, err
+	}
+	if location.Disabled {
+		return EditableConfig{}, location, ErrConfigDisabled
+	}
+	configFile, readErr := os.ReadFile(location.Path)
+	if readErr != nil {
+		return EditableConfig{}, location, fmt.Errorf(
+			"read %s (%s): %w", location.Path, location.Describe(), readErr,
+		)
 	}
 	var config EditableConfig
 	if err := yaml.Unmarshal(configFile, &config); err != nil {
-		return EditableConfig{}, fmt.Errorf("parse %s: %w", constants.ConfigPath, err)
+		return EditableConfig{}, location, fmt.Errorf(
+			"parse %s (%s): %w", location.Path, location.Describe(), err,
+		)
 	}
-	return config, nil
+	return config, location, nil
 }
 
-func InitializeConfig() EditableConfig {
-	configFile, err := os.ReadFile(constants.ConfigPath)
+// InitializeConfig loads the config file used by the bot. A missing config file
+// is always an error; nothing is ever created implicitly (`init` does that).
+func InitializeConfig() (EditableConfig, error) {
+	location, err := ActiveConfigLocation()
 	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			// config file does not exist (not initialized)
-			log.Println(constants.ConfigPath + " does not exist")
-			defaultConfig := GenerateNewConfig()
-			configFile, err = yaml.Marshal(defaultConfig)
-			log.Printf("created default at %s", constants.ConfigPath)
-			err = os.WriteFile(constants.ConfigPath, configFile, 0644)
-			if err != nil {
-				log.Panic(err)
-			}
-		} else {
-			// some other read error (permissions, I/O, etc.)
-			log.Panic(err)
+		return EditableConfig{}, err
+	}
+	if location.Disabled {
+		return EditableConfig{}, ErrConfigDisabled
+	}
+
+	configFile, readErr := os.ReadFile(location.Path)
+	if readErr != nil {
+		if errors.Is(readErr, os.ErrNotExist) {
+			return EditableConfig{}, fmt.Errorf(
+				"%s (%s) does not exist; create it with "+
+					"`zrok-startup-bot init --output %s`",
+				location.Path, location.Describe(), location.Path,
+			)
 		}
+		// some other read error (permissions, I/O, etc.)
+		return EditableConfig{}, fmt.Errorf(
+			"read %s (%s): %w", location.Path, location.Describe(), readErr,
+		)
 	}
 
 	var _config EditableConfig
 	if err := yaml.Unmarshal(configFile, &_config); err != nil {
-		log.Fatal(err)
+		return EditableConfig{}, fmt.Errorf(
+			"parse %s (%s): %w", location.Path, location.Describe(), err,
+		)
 	}
 	for i, shareRequestConfig := range _config.ShareRequests {
 		if validateErr := shareRequestConfig.ValidateConfig(); validateErr != nil {
-			log.Println(fmt.Errorf("share request at index %d failed validation", i))
-			log.Panic(validateErr)
+			return EditableConfig{}, fmt.Errorf(
+				"share request at index %d failed validation: %w", i, validateErr,
+			)
 		}
 		if strings.TrimSpace(shareRequestConfig.UniqueName) == "" {
-			log.Panicf(
+			return EditableConfig{}, fmt.Errorf(
 				"share request at index %d has empty unique name: %+v",
 				i, shareRequestConfig,
 			)
@@ -312,5 +350,5 @@ func InitializeConfig() EditableConfig {
 	}
 
 	_config.PropagateShareTokenEncryptionKey()
-	return _config
+	return _config, nil
 }
