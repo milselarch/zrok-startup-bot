@@ -33,14 +33,15 @@ config flags (run, access-private, encrypt, decrypt):
 
 The bot (run) looks for its config file in this order:
   1. --config PATH
-  2. $ZROK_STARTUP_BOT_CONFIG
-  3. ./.config.yml (dev builds only)
+  2. $ZROK_STARTUP_BOT_CONFIG        (set but missing is an error)
+  3. ./.config.yml                   (only when started with "go run .")
   4. /etc/zrok-startup-bot/config.yml
   5. <user config dir>/zrok-startup-bot/config.yml
   6. config.yml next to the executable
 
-The other subcommands that read config.yml stop after step 3: they never pick
-up the system-wide /etc/zrok-startup-bot/config.yml.
+The other subcommands that read config.yml (access-private, encrypt, decrypt)
+use the same order but skip step 4: they never read the system-wide
+/etc/zrok-startup-bot/config.yml.
 
 Nothing is created implicitly; if no config file is found every probed path is
 listed and the command exits non-zero.
@@ -104,8 +105,8 @@ func registerConfigFlags(flags *flag.FlagSet) configFlags {
 	return configFlags{
 		path: flags.String(
 			"config", "",
-			"config file to use (default: $ZROK_STARTUP_BOT_CONFIG, "+
-				"./.config.yml for dev builds, "+
+			"config file to use (default: $ZROK_STARTUP_BOT_CONFIG, then "+
+				"./.config.yml under \"go run .\", "+
 				"/etc/zrok-startup-bot/config.yml for run, the user config "+
 				"dir, or config.yml next to the executable)",
 		),

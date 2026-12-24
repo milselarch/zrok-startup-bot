@@ -18,7 +18,7 @@ const (
 )
 
 var (
-	testDevPath    = filepath.Join(testCWD, constants.DevConfigPath)
+	testGoRunPath  = filepath.Join(testCWD, constants.GoRunConfigPath)
 	testEnvPath    = "/work/secrets/bot-config.yml"
 	testFlagPath   = "/work/secrets/flag-config.yml"
 	testSystemPath = filepath.Join(
@@ -67,7 +67,7 @@ type resolveFixture struct {
 	directories   []string
 	envPath       string
 	envSet        bool
-	devBuild      bool
+	goRun         bool
 	usage         ConfigUsage
 	flagPath      string
 	noConfig      bool
@@ -104,8 +104,8 @@ func (fixture resolveFixture) options() ResolveOptions {
 			}
 			return fixture.envPath, fixture.envSet
 		},
-		Stat:     fakeFS.Stat,
-		DevBuild: func() bool { return fixture.devBuild },
+		Stat:  fakeFS.Stat,
+		GoRun: func() bool { return fixture.goRun },
 	}
 	if !fixture.noUserConfig {
 		options.UserConfigDir = func() (string, error) {
@@ -130,7 +130,7 @@ func (fixture resolveFixture) options() ResolveOptions {
 
 func TestResolveConfigLocationOrder(t *testing.T) {
 	allLocations := []string{
-		testDevPath, testEnvPath, testFlagPath, testSystemPath, testUserPath,
+		testGoRunPath, testEnvPath, testFlagPath, testSystemPath, testUserPath,
 		testExePath,
 	}
 
@@ -148,7 +148,7 @@ func TestResolveConfigLocationOrder(t *testing.T) {
 				flagPath: testFlagPath,
 				envPath:  testEnvPath,
 				envSet:   true,
-				devBuild: true,
+				goRun:    true,
 				existing: allLocations,
 			},
 			wantPath:     testFlagPath,
@@ -161,7 +161,7 @@ func TestResolveConfigLocationOrder(t *testing.T) {
 				usage:    ConfigUsageBot,
 				envPath:  testEnvPath,
 				envSet:   true,
-				devBuild: true,
+				goRun:    true,
 				existing: allLocations,
 			},
 			wantPath:     testEnvPath,
@@ -169,20 +169,20 @@ func TestResolveConfigLocationOrder(t *testing.T) {
 			wantExplicit: true,
 		},
 		{
-			name: "bot: dev build prefers ./.config.yml over /etc",
+			name: "bot: go run prefers ./.config.yml over /etc",
 			fixture: resolveFixture{
 				usage:    ConfigUsageBot,
-				devBuild: true,
+				goRun:    true,
 				existing: allLocations,
 			},
-			wantPath:   testDevPath,
-			wantSource: ConfigSourceDevWorkingDir,
+			wantPath:   testGoRunPath,
+			wantSource: ConfigSourceGoRunWorkingDir,
 		},
 		{
-			name: "bot: release build skips ./.config.yml",
+			name: "bot: go build skips ./.config.yml",
 			fixture: resolveFixture{
 				usage:    ConfigUsageBot,
-				devBuild: false,
+				goRun:    false,
 				existing: allLocations,
 			},
 			wantPath:   testSystemPath,
@@ -192,7 +192,7 @@ func TestResolveConfigLocationOrder(t *testing.T) {
 			name: "bot: user config dir when /etc is missing",
 			fixture: resolveFixture{
 				usage:    ConfigUsageBot,
-				devBuild: false,
+				goRun:    false,
 				existing: []string{testUserPath, testExePath},
 			},
 			wantPath:   testUserPath,
@@ -202,7 +202,7 @@ func TestResolveConfigLocationOrder(t *testing.T) {
 			name: "bot: executable relative is the last resort",
 			fixture: resolveFixture{
 				usage:    ConfigUsageBot,
-				devBuild: false,
+				goRun:    false,
 				existing: []string{testExePath},
 			},
 			wantPath:   testExePath,
@@ -212,27 +212,27 @@ func TestResolveConfigLocationOrder(t *testing.T) {
 			name: "cli: /etc is never used",
 			fixture: resolveFixture{
 				usage:    ConfigUsageCLI,
-				devBuild: false,
+				goRun:    false,
 				existing: allLocations,
 			},
 			wantPath:   testUserPath,
 			wantSource: ConfigSourceUserConfigDir,
 		},
 		{
-			name: "cli: dev build uses ./.config.yml",
+			name: "cli: go run uses ./.config.yml",
 			fixture: resolveFixture{
 				usage:    ConfigUsageCLI,
-				devBuild: true,
+				goRun:    true,
 				existing: allLocations,
 			},
-			wantPath:   testDevPath,
-			wantSource: ConfigSourceDevWorkingDir,
+			wantPath:   testGoRunPath,
+			wantSource: ConfigSourceGoRunWorkingDir,
 		},
 		{
 			name: "cli: executable relative fallback",
 			fixture: resolveFixture{
 				usage:    ConfigUsageCLI,
-				devBuild: true,
+				goRun:    true,
 				existing: []string{testExePath},
 			},
 			wantPath:   testExePath,
@@ -273,12 +273,12 @@ func TestResolveConfigLocationOrder(t *testing.T) {
 func TestResolveConfigLocationEnvMustExist(t *testing.T) {
 	missingPath := "/work/secrets/missing.yml"
 	_, err := ResolveConfigLocation(resolveFixture{
-		usage:    ConfigUsageBot,
-		envPath:  missingPath,
-		envSet:   true,
-		devBuild: true,
+		usage:   ConfigUsageBot,
+		envPath: missingPath,
+		envSet:  true,
+		goRun:   true,
 		// every other location exists: a set-but-missing env path must still fail
-		existing: []string{testDevPath, testSystemPath, testUserPath},
+		existing: []string{testGoRunPath, testSystemPath, testUserPath},
 	}.options())
 	if err == nil {
 		t.Fatal("expected an error for a set-but-missing " + constants.ConfigPathEnvVar)
@@ -298,31 +298,31 @@ func TestResolveConfigLocationNotFound(t *testing.T) {
 	testCases := []struct {
 		name           string
 		usage          ConfigUsage
-		devBuild       bool
+		goRun          bool
 		wantProbedPath []string
 	}{
 		{
-			name:     "bot probes all four locations",
-			usage:    ConfigUsageBot,
-			devBuild: true,
+			name:  "bot probes all four locations",
+			usage: ConfigUsageBot,
+			goRun: true,
 			wantProbedPath: []string{
-				testDevPath, testSystemPath, testUserPath, testExePath,
+				testGoRunPath, testSystemPath, testUserPath, testExePath,
 			},
 		},
 		{
-			name:     "release bot skips the working directory",
-			usage:    ConfigUsageBot,
-			devBuild: false,
+			name:  "go build skips the working directory",
+			usage: ConfigUsageBot,
+			goRun: false,
 			wantProbedPath: []string{
 				testSystemPath, testUserPath, testExePath,
 			},
 		},
 		{
-			name:     "cli probes three locations",
-			usage:    ConfigUsageCLI,
-			devBuild: true,
+			name:  "cli probes three locations",
+			usage: ConfigUsageCLI,
+			goRun: true,
 			wantProbedPath: []string{
-				testDevPath, testUserPath, testExePath,
+				testGoRunPath, testUserPath, testExePath,
 			},
 		},
 	}
@@ -330,8 +330,8 @@ func TestResolveConfigLocationNotFound(t *testing.T) {
 	for _, testCase := range testCases {
 		t.Run(testCase.name, func(t *testing.T) {
 			_, err := ResolveConfigLocation(resolveFixture{
-				usage:    testCase.usage,
-				devBuild: testCase.devBuild,
+				usage: testCase.usage,
+				goRun: testCase.goRun,
 			}.options())
 			if err == nil {
 				t.Fatal("expected a not-found error")
@@ -371,7 +371,7 @@ func TestResolveConfigLocationNotFound(t *testing.T) {
 	t.Run("skipped user config dir is not reported", func(t *testing.T) {
 		_, err := ResolveConfigLocation(resolveFixture{
 			usage:        ConfigUsageCLI,
-			devBuild:     false,
+			goRun:        false,
 			noUserConfig: true,
 		}.options())
 		var notFoundError *ConfigNotFoundError
@@ -388,13 +388,22 @@ func TestResolveConfigLocationNotFound(t *testing.T) {
 	})
 }
 
+func TestIsGoRun(t *testing.T) {
+	// `go test` binaries live at <tmp>/go-build<n>/b<nnn>/<pkg>.test, while
+	// `go run` puts the binary in <tmp>/go-build<n>/b<nnn>/exe/<binary>, so a
+	// test binary must never be mistaken for a `go run` build.
+	if IsGoRun() {
+		t.Error("a go test binary should not be treated as a `go run` build")
+	}
+}
+
 func TestResolveConfigLocationNoConfig(t *testing.T) {
 	t.Run("no-config disables loading", func(t *testing.T) {
 		location, err := ResolveConfigLocation(resolveFixture{
 			usage:    ConfigUsageBot,
 			noConfig: true,
-			devBuild: true,
-			existing: []string{testDevPath},
+			goRun:    true,
+			existing: []string{testGoRunPath},
 		}.options())
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
@@ -460,8 +469,8 @@ func TestResolveConfigLocationExplicitPath(t *testing.T) {
 	t.Run("a directory named config.yml is skipped", func(t *testing.T) {
 		location, err := ResolveConfigLocation(resolveFixture{
 			usage:       ConfigUsageCLI,
-			devBuild:    true,
-			directories: []string{testDevPath},
+			goRun:       true,
+			directories: []string{testGoRunPath},
 			existing:    []string{testUserPath},
 		}.options())
 		if err != nil {

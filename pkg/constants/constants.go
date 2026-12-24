@@ -6,9 +6,9 @@ const CurrentVersion string = "1.1.1"
 // executable-relative locations.
 const ConfigPath string = "config.yml"
 
-// DevConfigPath is the config file name honoured in the current directory, and
-// only by dev builds (see config.IsDevBuild).
-const DevConfigPath string = ".config.yml"
+// GoRunConfigPath is the config file name honoured in the current directory,
+// and only when the binary was started with `go run` (see config.IsGoRun).
+const GoRunConfigPath string = ".config.yml"
 
 // ConfigPathEnvVar holds an explicit path to the config file. It takes
 // precedence over the config file search, but not over --config.

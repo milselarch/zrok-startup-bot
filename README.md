@@ -36,8 +36,8 @@ zrok2 status # should say enabled```
    `go build -o zrok-startup-bot .`
 2. create the config interactively
    `./zrok-startup-bot init`
-   (writes to the per-user config dir for release builds, `./.config.yml` for
-   dev builds; use `--output PATH` to choose)
+   (started with `go run .` it writes `./.config.yml`, otherwise the per-user
+   config dir; use `--output PATH` to choose)
 3. edit the config and add at least one share request
    (see the `minimal working config.yml` section below)
 4. run the bot - `./zrok-startup-bot run`
@@ -59,7 +59,7 @@ Every subcommand that reads the config (`run`, `access-private`, `encrypt`,
 | --- | --- | --- |
 | 1 | `--config PATH` / `--no-config` | `--no-config` turns config loading off; the two are mutually exclusive |
 | 2 | `$ZROK_STARTUP_BOT_CONFIG` | an explicit path; **set but missing is an error** |
-| 3 | `./.config.yml` | dev builds only (see below) |
+| 3 | `./.config.yml` | only when the binary was started with `go run .` (see below) |
 | 4 | `/etc/zrok-startup-bot/config.yml` | system-wide install |
 | 5 | `os.UserConfigDir()/zrok-startup-bot/config.yml` | on Linux `$XDG_CONFIG_HOME` or `~/.config` |
 | 6 | `config.yml` next to the executable | self-contained install |
@@ -80,22 +80,25 @@ error: no config file found for `run`, probed:
 create one with `zrok-startup-bot init`, or point at one with --config PATH
 ```
 
-"Dev build" means built from a source tree (`go build` / `go run`), which is how
-Go reports `(devel)` as the main module version in the build info; a binary
-installed from a tagged module version (`go install ...@v1.2.3`) is a release
-build and ignores `./.config.yml`.
+`./.config.yml` is only part of the search when the executable was produced by
+`go run .`, which is detected from the temporary build directory Go runs it from
+(`<TMPDIR>/go-build<n>/b<nnn>/exe/<binary>`). A binary from `go build` — or from
+a tagged module version — never picks up a stray `.config.yml` from whatever
+directory it is started in; keep using `--config PATH` or
+`$ZROK_STARTUP_BOT_CONFIG` for those.
 
 Config flags are normal Go flags, so they must come **before** positional
 arguments (`encrypt --config alt.yml <TOKEN>`, not `encrypt <TOKEN> --config ...`).
 
 `init` writes to the config file the search resolves to (so `init --force`
 updates the config `run` would load); when nothing is found yet it defaults to
-`<user config dir>/zrok-startup-bot/config.yml`, or `./.config.yml` for dev
-builds. `--output PATH` or its alias `--config PATH` picks a different path,
-and missing parent directories are created.
+`./.config.yml` under `go run .` and to
+`<user config dir>/zrok-startup-bot/config.yml` otherwise. `--output PATH` or its
+alias `--config PATH` picks a different path, and missing parent directories are
+created.
 
 The selected config file is reported on stderr, e.g.
-`Config: /home/me/proj/.config.yml (from ./.config.yml (dev build))`,
+`Config: /home/me/proj/.config.yml (from ./.config.yml (go run))`,
 and `run` logs it as well.
 
 #### Example chatbot output:
@@ -320,6 +323,6 @@ See [LICENSE](LICENSE).
 11. encrypted share token sharing
 12. build CLI to connect with encrypted tokens
 13. `--config` / `--no-config` flags plus `$ZROK_STARTUP_BOT_CONFIG`,
-    dev-only `./.config.yml`, `/etc`, user config dir and exe-relative config
-    file lookup; nothing is created implicitly and a failed lookup lists every
-    probed path
+    `go run`-only `./.config.yml`, `/etc` (bot only), user config dir and
+    exe-relative config file lookup; nothing is created implicitly and a failed
+    lookup lists every probed path

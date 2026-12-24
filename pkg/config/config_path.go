@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"runtime/debug"
 	"strings"
 
 	"github.com/milselarch/zrok-startup-bot/pkg/constants"
@@ -50,8 +49,8 @@ const (
 	ConfigSourceFlag ConfigSource = iota
 	// ConfigSourceEnv means the path came from $ZROK_STARTUP_BOT_CONFIG.
 	ConfigSourceEnv
-	// ConfigSourceDevWorkingDir means ./.config.yml was used by a dev build.
-	ConfigSourceDevWorkingDir
+	// ConfigSourceGoRunWorkingDir means ./.config.yml was used by a `go run` build.
+	ConfigSourceGoRunWorkingDir
 	// ConfigSourceSystem means /etc/zrok-startup-bot/config.yml was used.
 	ConfigSourceSystem
 	// ConfigSourceUserConfigDir means os.UserConfigDir() was used.
@@ -68,8 +67,8 @@ func (source ConfigSource) String() string {
 		return "--config"
 	case ConfigSourceEnv:
 		return "$" + constants.ConfigPathEnvVar
-	case ConfigSourceDevWorkingDir:
-		return "./" + constants.DevConfigPath + " (dev build)"
+	case ConfigSourceGoRunWorkingDir:
+		return "./" + constants.GoRunConfigPath + " (go run)"
 	case ConfigSourceSystem:
 		return constants.SystemConfigDir
 	case ConfigSourceUserConfigDir:
@@ -137,21 +136,39 @@ func (err *ConfigNotFoundError) Error() string {
 	return message.String()
 }
 
-// IsDevBuild reports whether this binary was built from a source tree (go build
-// / go run) rather than installed from a tagged module version. Only dev builds
-// look for a config file in the current directory.
-func IsDevBuild() bool {
-	buildInfo, ok := debug.ReadBuildInfo()
-	if !ok || buildInfo == nil {
-		// cannot tell, so don't take chances with an untagged build
-		return true
-	}
-	switch buildInfo.Main.Version {
-	case "", "(devel)":
-		return true
-	default:
+// IsGoRun reports whether this executable was built and launched by `go run`,
+// which compiles into <TMPDIR>/go-build<digits>/b<nnn>/exe/<binary>. Only in that
+// case is ./.config.yml part of the config file search: a binary produced by
+// `go build` (or installed from a module version) never picks up a stray
+// ./.config.yml from the directory it happens to be started in.
+func IsGoRun() bool {
+	executablePath, err := os.Executable()
+	if err != nil {
 		return false
 	}
+	// both paths are compared after resolving symlinks (macOS puts TMPDIR
+	// behind /private/var)
+	executablePath, err = filepath.EvalSymlinks(executablePath)
+	if err != nil {
+		return false
+	}
+	tempDir := os.TempDir()
+	tempDir, err = filepath.EvalSymlinks(tempDir)
+	if err != nil {
+		return false
+	}
+	relativePath, err := filepath.Rel(tempDir, executablePath)
+	if err != nil {
+		return false
+	}
+	// <TMPDIR>/go-build<digits>/b<nnn>/exe/<binary>
+	pathParts := strings.Split(relativePath, string(filepath.Separator))
+	if len(pathParts) != 4 {
+		return false
+	}
+	return strings.HasPrefix(pathParts[0], "go-build") &&
+		strings.HasPrefix(pathParts[1], "b") &&
+		pathParts[2] == "exe"
 }
 
 // ResolveOptions controls ResolveConfigLocation. The zero value performs the
@@ -175,8 +192,8 @@ type ResolveOptions struct {
 	Executable func() (string, error)
 	// Stat overrides os.Stat.
 	Stat func(path string) (os.FileInfo, error)
-	// DevBuild overrides IsDevBuild.
-	DevBuild func() bool
+	// GoRun overrides IsGoRun.
+	GoRun func() bool
 }
 
 func (options ResolveOptions) lookupEnv(key string) (string, bool) {
@@ -207,11 +224,11 @@ func (options ResolveOptions) stat(path string) (os.FileInfo, error) {
 	return os.Stat(path)
 }
 
-func (options ResolveOptions) devBuild() bool {
-	if options.DevBuild != nil {
-		return options.DevBuild()
+func (options ResolveOptions) goRun() bool {
+	if options.GoRun != nil {
+		return options.GoRun()
 	}
-	return IsDevBuild()
+	return IsGoRun()
 }
 
 func (options ResolveOptions) cwd() (string, error) {
@@ -237,7 +254,7 @@ func (options ResolveOptions) configFileExists(path string) bool {
 //
 //  1. --config PATH (or --no-config)
 //  2. $ZROK_STARTUP_BOT_CONFIG
-//  3. ./.config.yml, dev builds only
+//  3. ./.config.yml, `go run` only
 //  4. /etc/zrok-startup-bot/config.yml
 //  5. os.UserConfigDir()/zrok-startup-bot/config.yml
 //  6. <executable dir>/config.yml
@@ -296,20 +313,20 @@ func ResolveConfigLocation(options ResolveOptions) (ConfigLocation, error) {
 		return true
 	}
 
-	// 3. ./.config.yml, dev builds only
-	if options.devBuild() {
+	// 3. ./.config.yml, `go run` only
+	if options.goRun() {
 		cwd, cwdErr := options.cwd()
 		if cwdErr != nil {
 			return ConfigLocation{}, fmt.Errorf(
 				"could not determine the current directory to look for %s: %w",
-				constants.DevConfigPath, cwdErr,
+				constants.GoRunConfigPath, cwdErr,
 			)
 		}
-		candidate := filepath.Join(cwd, constants.DevConfigPath)
+		candidate := filepath.Join(cwd, constants.GoRunConfigPath)
 		if probe(candidate) {
 			return ConfigLocation{
 				Path:   candidate,
-				Source: ConfigSourceDevWorkingDir,
+				Source: ConfigSourceGoRunWorkingDir,
 				Usage:  options.Usage,
 			}, nil
 		}
@@ -447,15 +464,15 @@ func ActiveConfigPath() (string, error) {
 
 // DefaultInitOutputPath is where `init` writes when neither --output nor
 // --config is given: the config file the search would pick, otherwise the
-// per-user config directory, otherwise ./.config.yml for dev builds.
+// per-user config directory, otherwise ./.config.yml under `go run`.
 func DefaultInitOutputPath() string {
 	location, err := ResolveConfigLocation(ResolveOptions{Usage: ConfigUsageCLI})
 	if err == nil && !location.Disabled {
 		return location.Path
 	}
-	if IsDevBuild() {
+	if IsGoRun() {
 		if cwd, cwdErr := os.Getwd(); cwdErr == nil {
-			return filepath.Join(cwd, constants.DevConfigPath)
+			return filepath.Join(cwd, constants.GoRunConfigPath)
 		}
 	}
 	if userConfigDir, userConfigDirErr := os.UserConfigDir(); userConfigDirErr == nil {
