@@ -2,6 +2,8 @@
 name: Version Bump Check
 
 on:
+  pull_request:
+    branches: [ master ]
   push:
     branches: [master]
 
@@ -14,13 +16,17 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          # the previous tip must be present to read its copy of constants.go
+          # full history: we need the base branch's copy of constants.go
           fetch-depth: 0
 
       - name: CurrentVersion must be incremented
         env:
-          BEFORE: ${{ github.event.before }}
           CONSTANTS_PATH: pkg/constants/constants.go
+          # populated on pull_request events
+          BASE_REF: ${{ github.base_ref }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          # populated on push events
+          EVENT_BEFORE: ${{ github.event.before }}
         run: |
           set -euo pipefail
 
@@ -30,22 +36,47 @@ jobs:
               | sed -E 's/.*"([^"]+)".*/\1/'
           }
 
-          if [ -z "${BEFORE:-}" ] || [ "$BEFORE" = "0000000000000000000000000000000000000000" ]; then
-            echo "No previous commit (first push to this branch); skipping."
+          if [ -n "${BASE_REF:-}" ]; then
+            # ---- pull_request ----
+            # HEAD is the synthetic merge commit (PR merged into base), so
+            # github.event.before is empty and `git log -1` is the merge message.
+            git fetch --no-tags --quiet origin \
+              "refs/heads/${BASE_REF}:refs/remotes/origin/${BASE_REF}"
+
+            # Compare against the current tip of the base branch so the PR version
+            # is newer than the version it will be merged on top.
+            # This prevents a stale PR from passing after the base version changes.
+            if ! old_commit=$(git rev-parse "origin/${BASE_REF}"); then
+              echo "::error::No merge base between HEAD and origin/${BASE_REF}"
+              exit 1
+            fi
+
+            skip_msg="${PR_TITLE:-}"
+            echo "mode: pull_request (base: ${BASE_REF})"
+          else
+            # ---- push ----
+            if [ -z "${EVENT_BEFORE:-}" ] || [ "$EVENT_BEFORE" = "0000000000000000000000000000000000000000" ]; then
+              echo "No previous commit (first push to this branch); skipping."
+              exit 0
+            fi
+
+            if ! git cat-file -e "${EVENT_BEFORE}^{commit}" 2>/dev/null; then
+              echo "::error::Cannot resolve previous commit ${EVENT_BEFORE} — fetch-depth too shallow?"
+              exit 1
+            fi
+
+            old_commit="$EVENT_BEFORE"
+            skip_msg=$(git log -1 --pretty=%B)
+            echo "mode: push"
+          fi
+
+          if [ -n "${skip_msg}" ] && printf '%s\n' "${skip_msg}" | grep -qE '\[skip-version\]'; then
+            echo "[skip-version] requested; skipping."
             exit 0
           fi
 
-          if git log -1 --pretty=%B | grep -qE '\[skip-version\]'; then
-            echo "Head commit asks for [skip-version]; skipping."
-            exit 0
-          fi
-
-          if ! git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
-            echo "::error::Cannot resolve previous commit $BEFORE — fetch-depth too shallow?"
-            exit 1
-          fi
-
-          old=$(git show "$BEFORE:$CONSTANTS_PATH" | extract || true)
+          echo "base commit: $(git rev-parse --short "${old_commit}")"
+          old=$(git show "${old_commit}:${CONSTANTS_PATH}" | extract || true)
           new=$(extract < "$CONSTANTS_PATH")
 
           if [ -z "$old" ] || [ -z "$new" ]; then

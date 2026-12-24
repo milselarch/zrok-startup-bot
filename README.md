@@ -137,7 +137,7 @@ After which you can run `zrok2 access private vp1a3s6jrt0k`
 (following the share token printed in the example) 
 to open a port on your client machine to access your webserver.
 
-<img width="431" height="487" alt="Screenshot from 2026-12-07 20-51-54" src="https://github.com/user-attachments/assets/c40bbcc1-d2d1-4c93-b602-44b58bbd6dfc" />
+<img width="431" height="487" alt="screenshot of telegram message detailing zrok shares that are running" src="https://raw.githubusercontent.com/milselarch/zrok-startup-bot/a3dc7f106f5e3a5105e2829d13ceb929f59c332c/screenshots/zrok-shares-ss.png" />
 
 *Another example chatbot output screenshot (if share token encryption is enabled)*
 
@@ -234,7 +234,7 @@ from the bot. Status/message broadcasts are sent to every entry in
 
 ---
 
-## Sharing a private share token
+## Enable encryption for a private share token
 
 Adding a `enable_share_token_encryption` field to 
 the config such as in: 
@@ -266,6 +266,11 @@ The intended workflow is:
 3. `zrok-startup-bot <subcommand>` decrypts it and, for `access-private`, execs
    `zrok2 access private <TOKEN>` in the foreground so you get an access
    session locally.
+
+Additional arguments given to the `access-private` subcommand will be forwarded to the underlying `zrok2 access private <TOKEN>` command as well, so you can run
+`zrok-startup-bot access-private <ENCRYPTED_SHARE_TOKEN> --bind "127.0.0.1:9001"`
+for example to access the share belonging to `<ENCRYPTED_SHARE_TOKEN>` via port 
+9001 on your client machine.
 
 To create an explicit `share_token_encryption_key` for `config.yml`:
 
