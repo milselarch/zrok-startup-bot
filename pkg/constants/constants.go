@@ -1,6 +1,6 @@
 package constants
 
-const CurrentVersion string = "1.1.1"
+const CurrentVersion string = "1.2.0"
 
 // ConfigPath is the config file name used in the system-wide, per-user and
 // executable-relative locations.
