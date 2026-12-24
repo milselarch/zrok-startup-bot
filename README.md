@@ -212,9 +212,7 @@ The intended workflow is:
    `zrok2 access private <TOKEN>` in the foreground so you get an access
    session locally.
 
-Additional arguments given to the `access-private` subcommand will be 
-forwarded to the underlying `zrok2 access-private <TOKEN>` 
-command as well, so you can run 
+Additional arguments given to the `access-private` subcommand will be forwarded to the underlying `zrok2 access private <TOKEN>` command as well, so you can run
 `zrok-startup-bot access-private <ENCRYPTED_SHARE_TOKEN> --bind "127.0.0.1:9001"`
 for example to access the share belonging to `<ENCRYPTED_SHARE_TOKEN>` via port 
 9001 on your client machine.
